@@ -9,6 +9,7 @@
 # Network is stubbed: resolve_stream_url returns a fixed mapping and the 1-byte
 # probe is replaced by a list of "which candidates are live".
 # Usage: sh tests/season_zip.sh
+# shellcheck disable=SC2034  # globals below are read by the sourced play_season_zip
 
 . "$(dirname "$0")/lib.sh"
 
@@ -23,7 +24,6 @@ tmpfile2="$(mktemp "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"; tmpfile3="$(mktemp "${T
 quality=best; download_dir="$(mktemp -d "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"
 histfile="$(mktemp "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"
 curl_exe=curl; curl_to=""
-# shellcheck disable=SC2034  # read by the sourced play_season_zip
 exit_after_play=0
 
 # stubs: PROBE_OK lists the candidate URLs that resolve; each becomes a .zip so
@@ -83,7 +83,6 @@ case "$DOWNLOADED" in
 esac
 
 # --- stale-URL fallback: if the preferred candidate is dead, use the sibling --
-# shellcheck disable=SC2034  # read by the sourced play_season_zip
 quality=1080p
 PROBE_OK="https://w.test/a"      # only the 480p variant is live
 PLAYED=""; DOWNLOADED=""

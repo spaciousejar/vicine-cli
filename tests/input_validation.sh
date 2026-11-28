@@ -1,6 +1,7 @@
 #!/bin/sh
 # Self-check for the input-validation guards: query encoding, menu indexes and
 # the anidb URL gate. Stubbed, no network. Usage: sh tests/input_validation.sh
+# shellcheck disable=SC2034  # globals below are read by the sourced vicine functions
 
 . "$(dirname "$0")/lib.sh"
 load_vicine
