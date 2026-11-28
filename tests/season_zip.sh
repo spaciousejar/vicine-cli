@@ -22,6 +22,7 @@ need play_season_zip
 tmpfile2="$(mktemp "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"; tmpfile3="$(mktemp "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"
 quality=best; download_dir="$(mktemp -d "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"
 histfile="$(mktemp "${TMPDIR:-/tmp}/vicine-sz.XXXXXX")"
+curl_exe=curl; curl_to=""
 # shellcheck disable=SC2034  # read by the sourced play_season_zip
 exit_after_play=0
 

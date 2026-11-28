@@ -24,7 +24,7 @@ grep -q 'hicine_get "/hapi/search' "$SCRIPT" \
     || _fail "cmd_search must use bounded hicine_get; hicine_fetch dies before the fallback"
 
 # 3. the self-update fetch is bounded
-grep -q 'curl \$curl_to -sfL --max-time 20 "\$_repo"' "$SCRIPT" \
+grep -q '\$curl_exe \$curl_to -sfL --max-time 20 "\$_repo"' "$SCRIPT" \
     || _fail "update_script's fetch has no --max-time; a dead raw.githubusercontent hangs -U forever"
 
 # 4. every DIRECT curl call (not a wrapper like anidb_curl) carries the gate;

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- Dynamic Hicine and provider query values are percent-encoded before use, so
+  characters such as `&` or `#` cannot change a request's query structure.
+- Interactive and watch-history selections validate the parsed row index
+  before using it. Malformed menu output can no longer select the last result
+  or build an empty history lookup.
+- Anime API fetches reject non-HTTP targets, and every direct curl call uses
+  the shared `$curl_exe` setting. `tests/input_validation.sh` pins the guards.
 
 ## [1.9.1] - 2026-11-26
 ### Changed

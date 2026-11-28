@@ -243,14 +243,14 @@ hicine_map_list() { # $1 = response file, $2 = top-level key holding the array -
 # file so parallel resolution can keep one per call.
 hicine_host_url() { # $1 = host token, [$2 = scratch file]
     _hu_out="${2:-$tmpfile5}"
-    hicine_get "/hapi/dl?k=${1}" "$_hu_out"
+    hicine_get "/hapi/dl?k=$(henc "$1")" "$_hu_out"
     # direct options first; prefer range-seekable URL for remote playback.
     _hu_opts="$(jq -r '[.options[]? | select(.kind == "direct") | "d:" + .k] + [.options[]? | select(.kind != "direct") | "p:" + .k] | .[]' "$_hu_out")"
     _hu_fallback="" _hu_probe_n=0
     for _hu_opt in $_hu_opts; do
         _hu_kind=${_hu_opt%%:*}
         _hu_okey=${_hu_opt#*:}
-        hicine_get "/hapi/go?k=${_hu_okey}&m=u" "$_hu_out"
+        hicine_get "/hapi/go?k=$(henc "$_hu_okey")&m=u" "$_hu_out"
         _hu_url="$(jq -r '.url // empty' "$_hu_out")"
         [ -n "$_hu_url" ] || continue
         [ -z "$_hu_fallback" ] && _hu_fallback="$_hu_url"
@@ -275,7 +275,7 @@ hicine_token_url() { # $1 = token, $2 = scratch file
     _tu_grp="${_tu_raw%%:*}"
     _tu_ep="${_tu_raw#*:}"
     [ -n "$_tu_grp" ] && [ "$_tu_grp" != "$_tu_raw" ] || return 1
-    hicine_get "/hapi/g?k=${_tu_grp}" "$2"
+    hicine_get "/hapi/g?k=$(henc "$_tu_grp")" "$2"
     if [ "$_tu_ep" = "-" ]; then
         _tu_hosts="$(jq -r '.items[0].hosts[]? | .k' "$2")"
     else
@@ -306,7 +306,7 @@ hicine_enrich_item() { # [ $1 = t payload file ]
         _slug="$(jq -r '.url_slug // empty' "$tmpfile2" 2>/dev/null)"
         [ -n "$_slug" ] || return 1
         _tf="$tmpfile5"
-        hicine_get "/hapi/t?c=${_slug}" "$_tf" || return 1
+        hicine_get "/hapi/t?c=$(henc "$_slug")" "$_tf" || return 1
     fi
     jq -s '.[0] + .[1]' "$tmpfile2" "$_tf" > "${tmpfile2}.map" && mv "${tmpfile2}.map" "$tmpfile2"
     _id="$(jq -r '(.url_slug // .id) // ""' "$tmpfile2" 2>/dev/null)"
@@ -384,7 +384,7 @@ hicine_season_text() { # $1 = season number; groups come from tmpfile2
 }
 
 hicine_group_eps() { # $1 = group token -> episode numbers, one per line
-    hicine_get "/hapi/g?k=${1}" "$tmpfile4"
+    hicine_get "/hapi/g?k=$(henc "$1")" "$tmpfile4"
     jq -r '.items[]? | select(.ep != null) | .ep' "$tmpfile4"
 }
 
@@ -449,7 +449,8 @@ resolve_stream_url() {
     _ts="$(printf "%s" "$_tokens_json" | jq -r --arg t "$_type" '.tokens[$t].ts // empty' 2>/dev/null)"
     _sig="$(printf "%s" "$_tokens_json" | jq -r --arg t "$_type" '.tokens[$t].sig // empty' 2>/dev/null)"
 
-    _go_url="${_base}/go?type=${_type}&vcloud=${_vcloud_val}&ts=${_ts}&sig=${_sig}"
+    # vcloud came from a URL already; ts/sig are raw JSON and need encoding.
+    _go_url="${_base}/go?type=${_type}&vcloud=${_vcloud_val}&ts=$(henc "$_ts")&sig=$(henc "$_sig")"
     _real_url="$($curl_exe $curl_to -sIL --max-time 10 "$_go_url" 2>/dev/null | grep -i '^location:' | tail -1 | sed 's/^[Ll]ocation: *//;s/\r//')"
     # the Location header is remote text too; a non-http value would reach curl
     # as an option (--config=FILE) at the next probe. Fall back to the worker.
@@ -645,9 +646,11 @@ select_item() {
     _selection=$(menu "Select (${_count} results): " < "$tmpfile3") || return 2   # 2 = user cancelled
     [ -z "$_selection" ] && return 2
 
-    # Extract first index from selection (display is 1-based, array is 0-based);
-    # awk always prints a number, so the result can't be empty here
+    # Display is 1-based, array is 0-based. Menu output is arbitrary text, so
+    # the parsed index must be checked before it becomes a jq expression.
     _idx=$(printf "%s" "$_selection" | awk '{print $1-1}')
+    case "$_idx" in ''|*[!0-9]*) return 2 ;; esac
+    [ "$_idx" -lt "$_count" ] || return 2
 
     jq ".[${_idx}]" "$tmpfile" > "$tmpfile2"
 }
@@ -880,6 +883,8 @@ cmd_history() {
     # exited 0 having resumed nothing.
     picker "Continue (${_count}): " < "$tmpfile3" || return 0
     _idx=$(printf "%s" "$_pick" | awk '{print $1+0}')
+    case "$_idx" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$_idx" -ge 1 ] && [ "$_idx" -le "$_count" ] || return 0
     _entry=$(sed -n "${_idx}p" "$histfile")
     resume_season=$(printf "%s" "$_entry" | cut -f4)
     resume_ep=$(printf "%s" "$_entry" | cut -f5)
@@ -1225,10 +1230,10 @@ do_download() {
     # curl: -f makes HTTP errors (403/404) fail instead of saving the error
     # body and claiming success
     if [ -n "$_ref" ]; then
-        curl $curl_to -fL -e "$_ref" --progress-bar -o "$_pt" "$_url"
+        $curl_exe $curl_to -fL -e "$_ref" --progress-bar -o "$_pt" "$_url"
         _rc=$?
     else
-        curl $curl_to -fL --progress-bar -o "$_pt" "$_url"
+        $curl_exe $curl_to -fL --progress-bar -o "$_pt" "$_url"
         _rc=$?
     fi
     if [ "$_rc" -ge 130 ]; then
@@ -1399,7 +1404,7 @@ play_season_zip() {
         _try=1
         while [ "$_try" -le 3 ]; do
             _r="$(resolve_stream_url "$_u")"
-            if [ -n "$_r" ] && curl $curl_to -sfL -r 0-0 -o /dev/null --max-time 30 "$_r" 2>/dev/null; then
+            if [ -n "$_r" ] && $curl_exe $curl_to -sfL -r 0-0 -o /dev/null --max-time 30 "$_r" 2>/dev/null; then
                 _resolved="$_r"
                 _label="$(printf "%s" "$_cand" | cut -d',' -f2- | sed 's/,[^,]*$//' | sed 's/^ *//;s/ *$//')"
                 break
@@ -1766,6 +1771,9 @@ cmd_browse() {
 # ─── Anime provider
 
 anidb_curl() {
+    # The URL is the last positional; a leading "--" must not become a curl option.
+    for _ac_url; do :; done
+    is_http_url "$_ac_url" || return 1
     $curl_exe $curl_to -sL -A "$vicine_ua" --max-time 10 "$@"
 }
 
@@ -2476,7 +2484,7 @@ update_script() {
         ""|*..*|*%*) die "Refusing update path (dot or encoded segment): $_repo" ;;
     esac
     info "Checking for updates..."
-    _new="$(curl $curl_to -sfL --max-time 20 "$_repo")" || die "Update failed: cannot fetch $_repo"
+    _new="$($curl_exe $curl_to -sfL --max-time 20 "$_repo")" || die "Update failed: cannot fetch $_repo"
     _new_ver="$(printf "%s" "$_new" | sed -n 's/^version_number="\([^"]*\)"/\1/p')"
     [ -z "$_new_ver" ] && die "Invalid response from update server."
 

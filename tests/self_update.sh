@@ -18,7 +18,7 @@ printf '#!/bin/sh\ncat "%s"\n' "$_body" > "$tmp/curl"
 chmod 755 "$tmp/curl"
 
 _new_target() { # $1 = local version the simulated install carries
-    printf '#!/bin/sh\nVICINE_LIB=1 . "%s"\nversion_number="%s"\nupdate_script\n' \
+    printf '#!/bin/sh\nVICINE_LIB=1 . "%s"\ncurl_exe=curl\ncurl_to=""\nversion_number="%s"\nupdate_script\n' \
         "$VICINE_ABS" "$1" > "$target"
     chmod 755 "$target"
 }
