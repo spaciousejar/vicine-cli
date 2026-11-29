@@ -17,19 +17,20 @@ close an audit round with one patch release, then tag.
 Never release when:
 - the tree is dirty (uncommitted changes can race the tag automation —
   the file can be read mid-write, which has happened and broke a run)
-- master's CI is red (Tests workflow failing)
+- master's CI has a failing Tests or Windows workflow
 
 ## How to release
 
 All on `master`, CI green:
 
-1. **Bump the version** in exactly three places:
+1. **Bump the version** in exactly four places:
    - `version_number="X.Y.Z"` in `vicine` (user-visible via `vicine -V`)
+   - `$script:Version = 'X.Y.Z'` in `vicine.ps1`
    - `"version": "X.Y.Z"` in `package.json`
    - CHANGELOG: move `[Unreleased]` to `[X.Y.Z] - <date>`, leave a fresh
      `[Unreleased]` header on top
-2. **Check** `sh -n vicine` + `sh tests/*.sh` (the CI matrix covers
-   `bash`/`dash`; local `sh`/`bash` check catches most).
+2. **Check** `sh -n vicine`, `sh tests/*.sh`, and the Pester suite. The CI
+   matrix covers `bash`/`dash`, and the Windows job runs PowerShell 7.7.0.
 3. **Commit**: `release: vX.Y.Z`.
 4. **Tag and push**:
    ```sh
@@ -46,6 +47,7 @@ All on `master`, CI green:
 | `aur.yml` | bumps `pkgver`, recomputes sums, pushes the AUR package |
 | `pkg-bump.yml` | rewrites Homebrew/Scoop/Nix pins (runs on `master`, so its auto-commit can push) |
 | `tests.yml` | self-checks under `sh`, `dash`, `bash` |
+| `windows.yml` | Pester suite under PowerShell 7.7.0 on Windows |
 | `release-verify.yml` | fails loudly if the packaged pins didn't advance to the tag |
 
 ## Post-tag (5 minutes)
@@ -72,10 +74,11 @@ All on `master`, CI green:
 
 ## Versioning model
 
-vicine's version lives in the script (`version_number`, shown by `vicine -V`)
-and `package.json`; the tag triggers publishing. This is deliberately the
-opposite of registry-derived versioning (e.g. opencode computes the next
-version from npm's `latest` at publish time): vicine is a single-file tool
-whose version is part of the artifact, so bumping it in the file keeps
-`vicine -V`, npm, AUR, Homebrew, Scoop and Nix all reading one source.
+vicine's version lives in `vicine` (`version_number`, shown by `vicine -V`),
+`vicine.ps1` (`$script:Version`), and `package.json`. The tag triggers
+publishing. This is deliberately the
+opposite of registry-derived versioning (for example, opencode computes the next
+version from npm's `latest` at publish time). vicine ships as single-file
+scripts. Their versions are part of the artifacts, so updating the version
+strings keeps `vicine -V`, npm, AUR, Homebrew, Scoop and Nix aligned.
 Registry-derived bumping would add an env flag for zero benefit here.

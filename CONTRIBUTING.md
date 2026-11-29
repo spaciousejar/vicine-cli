@@ -7,10 +7,18 @@ First, check that no open [issue](https://github.com/spaciousejar/vicine-cli/iss
 
 - The script must stay POSIX `sh` (`#!/bin/sh`): no bashisms, no new
   dependencies unless the feature genuinely needs one.
+- Keep `vicine.ps1` aligned with `vicine`. Both files must support the same
+  flags and flows. The port targets PowerShell 7.7.0. It has no module layout
+  and no Windows PowerShell 5.1 support.
 - Check the script before opening a PR:
   ```sh
   sh -n vicine
   shellcheck -s sh vicine        # if shellcheck is available
+  ```
+
+- Check the port with Pester 5 before opening a PR:
+  ```pwsh
+  pwsh -NoProfile -Command "Invoke-Pester -Path tests/ps -Output Detailed"
   ```
 - Update the docs with your change: the README if user-facing behaviour
   changes, and the CHANGELOG (`[Unreleased]` section, Keep a Changelog
@@ -35,14 +43,14 @@ First, check that no open [issue](https://github.com/spaciousejar/vicine-cli/iss
 ## Development cycle
 
 ```
-change -> sh -n + tests/*.sh -> push master -> tag vX.Y.Z -> automation:
+change -> sh -n + tests/*.sh + Pester -> push master -> tag vX.Y.Z -> automation:
   npm publish, AUR, Homebrew/Scoop/Nix pin bump, release-verify
 ```
 
 - Releases are tag-driven: `git tag vX.Y.Z && git push origin vX.Y.Z`.
   The tag triggers the whole pipeline, so the pre-tag checklist is: version
-  bumped in `vicine` and `package.json`, `[Unreleased]` moved to `[vX.Y.Z]`
-  in the CHANGELOG, self-checks green.
+  bumped in `vicine`, `vicine.ps1`, and `package.json`, `[Unreleased]` moved
+  to `[vX.Y.Z]` in the CHANGELOG, self-checks and Pester green.
 - `release-verify.yml` fails loudly if the packaged pins
   (`Formula/`, `bucket/`, `flake.nix`) don't match the latest tag — fix a
   stale bump with `gh workflow run "Bump packaged versions"`.
@@ -57,8 +65,8 @@ change -> sh -n + tests/*.sh -> push master -> tag vX.Y.Z -> automation:
 - Use the issue templates (bug report / feature request).
 - Search existing issues before filing — duplicates get closed.
 - For bug reports: confirm you're on the latest version (`vicine -V` vs
-  `vicine -U`), and include the version, OS, shell (`readlink /bin/sh`),
-  the exact command you ran, and the output.
+  `vicine -U`). Include the version, OS, exact command, and output. On POSIX,
+  include `readlink /bin/sh`. On Windows, include `pwsh -V`.
 
 ## Testing
 
@@ -74,6 +82,9 @@ the parsers can be fixed against something real.
   VICINE_LIVE=1 sh tests/live.sh
   ```
   CI runs it daily (`live.yml`).
+- The Pester suites (`tests/ps`) check the PowerShell port against stubbed
+  providers and tools. CI runs them on Windows with PowerShell 7.7.0 and
+  Pester 5. Run them locally after any change to `vicine.ps1`.
 - `tests/portability.sh` keeps util-linux and GNU-only commands, and
   bashisms, out of the script. Stock macOS has none of them. CI's macOS leg
   does not catch a util-linux dependency the same way.

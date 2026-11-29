@@ -8,12 +8,13 @@ Windows users run `vicine.ps1`, a PowerShell 7.7.0 port. The port mirrors the
 shell function names and call order. `tests/ps` holds the Pester 5 suite. Keep
 both implementations aligned when you change a provider or a flag. The Scoop
 manifest pins the SHA-256 hash of `vicine.ps1`. Recompute that hash after every
-script change.
+script change. Windows CI downloads PowerShell 7.7.0 and runs the suite on
+Windows.
 
 vicine reads two backends: **hicine** (movies/series) through its public
 `/hapi` JSON API at `https://hicine.biz`, and **hianime** (anime) through
-HTTP/HTML. Both are plain HTTP calls wrapped in POSIX shell — no build step,
-no frameworks.
+HTTP/HTML. Both use plain HTTP calls. The POSIX script and the PowerShell port
+wrap those calls. There is no build step and no framework.
 
 ## Provider fallback (hicine → hianime)
 
@@ -101,6 +102,10 @@ arrives as one archive (`.season_zip`) and returns 0/1 for "handled" /
 ## Debugging
 
 - Trace a run: `sh -x vicine <query> -n 0` (auto-picks the first result).
+- Run the Windows suite with
+  `pwsh -NoProfile -Command "Invoke-Pester -Path tests/ps -Output Detailed"`.
+- Pester loads `vicine.ps1` into the test session without running `Main`. This
+  lets the suites call the real functions.
 - Probe an endpoint by hand:
   ```sh
   curl -s "https://hicine.biz/hapi/search?q=one%20piece&page=1"
@@ -145,6 +150,14 @@ arrives as one archive (`.season_zip`) and returns 0/1 for "handled" /
   through with `--exit-after-play`, and a `-d`/`-D` run with a failed
   episode exits 1. Interactive paths exit 0 by design, so failure rc is
   not lost catching a broken pipe mid-menu (`tests/exit_codes.sh`).
+- Windows defaults: history goes to `%LOCALAPPDATA%\vicine\history` unless you
+  set `VICINE_HISTFILE`. Downloads go to `%USERPROFILE%\Movies` unless you set
+  `VICINE_DOWNLOAD_DIR`. Menu selection uses `fzf`, `rofi`, `dmenu`, or the
+  program in `VICINE_MENU`. Without one of those programs, the port shows a
+  numbered list and reads the choice with `Read-Host`.
+- The PowerShell port keeps results in objects instead of the POSIX temp
+  files. It downloads episodes in order. `VICINE_DL_JOBS` applies to the POSIX
+  script only.
 - Quality is normalized lowercase and `4k` → `2160p` before any matching.
 - Download chain: yt-dlp → ffmpeg → curl, staged through `.part` with an
   atomic rename; every URL is probed first with a 1-byte range request —
@@ -152,12 +165,13 @@ arrives as one archive (`.season_zip`) and returns 0/1 for "handled" /
   chain (dead CDN bucket); `_stage_ok` rejects HTML/XML/JSON and plain-text
   error bodies; an existing non-empty file short-circuits ("Already
   exists").
-- Parallel `-D` loops (`VICINE_DL_JOBS`, default 1 = serial) resolve + download in
-  subshell workers; both loops (anime, series) share one `_dl_batch` helper
-  that waits on each job by PID — dash's bare `wait` returns the last job's
-  status, bash/POSIX return 0, so the pids are waited individually to keep
-  Ctrl-C working under every shell — then shows the progress tally, resets
-  the batch and exits 130 out of the run if any worker was interrupted.
+- Parallel POSIX `-D` loops (`VICINE_DL_JOBS`, default 1 = serial) resolve and
+  download in subshell workers. Both anime and series loops share one
+  `_dl_batch` helper. The helper waits for each job by PID. Dash's bare `wait`
+  returns the last job's status. Bash and POSIX `wait` return 0. The helper
+  waits for each PID separately so Ctrl-C works under every shell. It then
+  shows the progress tally, resets the batch, and exits 130 if an interruption
+  stops any worker.
 - `-d` downloads without the playback menu and writes a history row per
   successful download, so it resurfaces under `-c` (dedup keeps one line
   per title). An episode range (`-e N-M`, multi-select included) runs to

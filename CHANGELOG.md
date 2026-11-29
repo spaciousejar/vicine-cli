@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- Windows native support. `vicine.ps1` is a PowerShell 7.7.0 port with the
+  same flags and flows as the POSIX script. Scoop installs the port with a
+  `vicine.cmd` shim and the `powershell` dependency. Pester suites and Windows
+  CI check the port.
+
 ### Fixed
 
 - Dynamic Hicine and provider query values are percent-encoded before use, so

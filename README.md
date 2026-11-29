@@ -38,9 +38,11 @@ See the [CHANGELOG](CHANGELOG.md) for release history.
 ## Trust & safety
 
 - **Remote code:** the one-liner installer and `vicine -U` fetch remote scripts.
-  `-U` only accepts HTTPS URLs under `raw.githubusercontent.com/spaciousejar/vicine-cli/`,
-  refuses dot/encoded path segments, and syntax-checks before atomic replace; it
-  is still a trust decision, not a cryptographic verification.
+  `-U` accepts only HTTPS URLs under
+  `raw.githubusercontent.com/spaciousejar/vicine-cli/` and updates `vicine` or
+  `vicine.ps1`. It refuses dot segments and encoded segments. It checks the
+  script syntax before an atomic replace. It is still a trust decision, not a
+  cryptographic verification.
 - **Provider data:** titles, URLs, and metadata come from third-party providers.
   Vicine validates stream URLs as HTTP(S) and probes sources before playback,
   but it cannot guarantee provider correctness or availability.
@@ -120,8 +122,12 @@ scoop bucket add vicine-cli https://github.com/spaciousejar/vicine-cli
 scoop install vicine-cli/vicine
 ```
 
-Add a player with `scoop install extras/mpv`, IINA, or VLC. vicine does not
-bundle a player.
+Add a player with `scoop install extras/mpv` or install VLC. IINA is for macOS
+only. vicine does not bundle a player.
+
+On Windows, watch history is at `%LOCALAPPDATA%\vicine\history`. Set
+`VICINE_HISTFILE` to use another path. Downloads default to
+`%USERPROFILE%\Movies`. Set `VICINE_DOWNLOAD_DIR` to change that path.
 
 The manifest downloads the raw `vicine.ps1` file from `master` and pins its
 SHA-256 hash. When you cut a release, update the manifest `version`, `url`, and
@@ -176,6 +182,8 @@ sudo cp vicine /usr/local/bin/vicine
   self-update cannot (and should not) write it
 - Installed via Homebrew: `brew trust spaciousejar/vicine-cli && brew upgrade vicine`
 - Installed via Nix: `nix profile upgrade github:spaciousejar/vicine-cli`
+- Installed via Scoop: `scoop update vicine-cli/vicine`. Do not use
+  `vicine -U`. Scoop owns the installed file and its hash.
 - Installed via script/git: `vicine -U` (self-update from GitHub, upgrade-only)
 
 ### Uninstalling
@@ -184,13 +192,15 @@ sudo cp vicine /usr/local/bin/vicine
 - Installed via AUR: `sudo pacman -R vicine`
 - Installed via Homebrew: `brew uninstall vicine && brew untap spaciousejar/vicine-cli`
 - Installed via Nix: `nix profile remove vicine`
-- Installed via script/git — the script removes itself:
+- Installed via Scoop: `scoop uninstall vicine-cli/vicine`
+- Installed via script/git, where the script removes itself:
 
   ```sh
   vicine --uninstall
   ```
 
-- Watch history under `~/.local/share/vicine` is kept; delete it manually if you want it gone.
+- vicine keeps watch history. It lives under `~/.local/share/vicine` on POSIX
+  and `%LOCALAPPDATA%\vicine` on Windows. Remove it manually if you want it gone.
 
 ## Releasing
 
@@ -199,9 +209,9 @@ Releases are fully automated — one tag push is enough. The full policy
 [RELEASE.md](RELEASE.md); the short version:
 
 ```sh
-# bump the version in `vicine` (version_number), `package.json`, and the
-# CHANGELOG (move [Unreleased] to a dated release section); run the
-# self-checks (`sh tests/*.sh`); commit, then:
+# bump the version in `vicine` (version_number), `vicine.ps1`
+# ($script:Version), `package.json`, and the CHANGELOG. Move [Unreleased] to a
+# dated release section. Run `sh tests/*.sh` and the Pester suite, then commit:
 git tag -a v1.5.0 -m "v1.5.0"
 git push origin v1.5.0
 ```
@@ -224,12 +234,23 @@ then fails loudly if those pins didn't advance to the new tag, and
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the
 self-checks (under `sh`, `dash` and `bash`) on every push and PR.
 
+[`.github/workflows/windows.yml`](.github/workflows/windows.yml) runs the Pester
+suite on Windows with PowerShell 7.7.0 on every push and PR.
+
 > Fedora/COPR, openSUSE/OBS and Debian/Ubuntu aren't packaged —
 > they need accounts on copr.fedorainfracloud.org / build.opensuse.org,
 > and Debian/Ubuntu has no PPA. Until then, vicine installs on those distros via npm, the one-liner, or
 > git.
 
 ## Dependencies
+
+On Windows, vicine needs PowerShell 7.7.0 or newer. The Scoop install adds
+`powershell` and `yt-dlp`. `fzf`, `rofi`, and `dmenu` are optional. Without a
+menu program, vicine shows a numbered list. Install `mpv` or VLC for playback.
+The PowerShell port downloads episodes in order. `VICINE_DL_JOBS` applies to
+the POSIX script only.
+
+The POSIX script needs these tools:
 
 | Required | Optional |
 |----------|----------|
@@ -246,6 +267,9 @@ self-checks (under `sh`, `dash` and `bash`) on every push and PR.
 ```
 vicine [options] [query]
 ```
+
+The examples work in POSIX shells and PowerShell. On Windows, Scoop creates a
+`vicine` command that calls `vicine.ps1`.
 
 ### Examples
 
@@ -271,9 +295,10 @@ vicine -i batman               # Show info only (no play)
 
 `-D` downloads land in `~/Movies/<Title>/season-N/` (override with
 `VICINE_DOWNLOAD_DIR`), one at a time by default so each episode shows
-yt-dlp's own progress bar; set `VICINE_DL_JOBS=2` (or more) for parallel
-batches — per-job bars are suppressed then and a `[####------] done/total`
-tally is shown instead. Movies keep the flat layout. An anime split into two
+yt-dlp's own progress bar. On POSIX, set `VICINE_DL_JOBS=2` (or more) for
+parallel batches. POSIX then suppresses per-job bars and shows a `[####------]
+done/total` tally instead. The PowerShell port downloads in order and ignores
+`VICINE_DL_JOBS`. Movies keep the flat layout. An anime split into two
 cours lists its episode numbers twice, so the second run goes to
 `season-2/` rather than overwriting the first. A `-d`/`-D` run exits 1 if any
 episode download fails. A play session exits 0 unless you set
@@ -306,7 +331,7 @@ title found with a normal search, use `-A` or `-b anime` to get that retry.
 | `--exit-after-play` | Play then exit, return player exit code |
 | `-i`, `--info` | Show info only (no play) |
 | `-d`, `--download` | Download instead of playing |
-| `-D`, `--download-all` | Download a movie, whole series, or anime — interactive quality/season pickers; serial by default (yt-dlp bars), parallel opt-in via `VICINE_DL_JOBS` |
+| `-D`, `--download-all` | Download a movie, whole series, or anime with interactive quality and season pickers. Serial by default. POSIX also supports parallel batches with `VICINE_DL_JOBS` |
 | `-p`, `--player` | Specify player (mpv, iina, vlc, termux-open-url) |
 | `-V`, `-v`, `--version`, `--v` | Show version |
 | `-h`, `--help` | Show help |
@@ -327,8 +352,14 @@ title found with a normal search, use `-A` or `-b anime` to get that retry.
   `VICINE_ANIME_MODE=sub`) for subtitled Japanese.
 - **Can I use VLC or IINA instead of mpv?** Yes — `-p vlc` / `-p iina`, or
   set `VICINE_PLAYER`.
-- **Does it run on Android?** Yes, in [Termux](#termux-android) — the
-  installer uses `pkg`, and playback is handed to an Android player via
+- **Does it run on Windows?** Yes. Use the [Scoop](#scoop-windows) install or
+  run `pwsh -NoProfile -ExecutionPolicy Bypass -File vicine.ps1`. You need
+  PowerShell 7.7.0 or newer. Git Bash and WSL are not needed.
+- **Where do downloads go on Windows?** `%USERPROFILE%\Movies` by default. Set
+  `VICINE_DOWNLOAD_DIR` to change it. Watch history is at
+  `%LOCALAPPDATA%\vicine\history` unless you set `VICINE_HISTFILE`.
+- **Does it run on Android?** Yes, in [Termux](#termux-android). The installer
+  uses `pkg`, and an Android player handles playback through
   `termux-open-url`.
 - **How do I download a whole series or anime?** `-D` downloads every
   episode (movies, series and anime); anime prompts for an episode range
@@ -338,7 +369,8 @@ title found with a normal search, use `-A` or `-b anime` to get that retry.
   can't be resolved by the script; see the note under
   [Features](#features).
 - **How do I update?** `npm update -g vicine`, `yay -S vicine` / `paru -S
-  vicine` (AUR), `brew upgrade vicine`, or `vicine -U` for script installs.
+  vicine` (AUR), `brew upgrade vicine`, `scoop update vicine-cli/vicine`, or
+  `vicine -U` for script installs.
   If something breaks, update first — stale versions hit retired provider
   endpoints.
 
