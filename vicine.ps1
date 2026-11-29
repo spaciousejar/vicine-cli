@@ -261,6 +261,76 @@ function Invoke-VicinePlay {
     return 0
 }
 
+function Get-VicineEpisodeSelection {
+    param([string]$Range, [int]$Max)
+    if ($Max -lt 1) { return New-VicineResult 0 ([pscustomobject]@{ Episodes = @() }) }
+    if (-not $Range) { return New-VicineResult 0 ([pscustomobject]@{ Episodes = 1..$Max }) }
+    if ($Range -eq '-1') { return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($Max) }) }
+    if ($Range -match '^(\d+)-(\d+)$') {
+        $start = [int]$Matches[1]; $end = [int]$Matches[2]
+        if ($start -lt 1 -or $end -lt $start -or $end -gt $Max) { return New-VicineResult 1 $null }
+        return New-VicineResult 0 ([pscustomobject]@{ Episodes = $start..$end })
+    }
+    if ($Range -match '^(\d+)--1$') {
+        $start = [int]$Matches[1]
+        if ($start -lt 1 -or $start -gt $Max) { return New-VicineResult 1 $null }
+        return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($start..$Max) })
+    }
+    if ($Range -match '^\d+$') {
+        $n = [int]$Range
+        if ($n -lt 1 -or $n -gt $Max) { return New-VicineResult 1 $null }
+        return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($n) })
+    }
+    return New-VicineResult 1 $null
+}
+
+function Save-VicineHistory {
+    param([string]$Path, [string]$Slug, [string]$Title, [string]$Type, [int]$Season, [int]$Episode)
+    $clean = $Slug -replace '[^A-Za-z0-9_-]', ''
+    if (-not $clean) { return }
+    $dir = Split-Path $Path -Parent
+    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $sep = [char]9
+    $Title = $Title -replace "[\t\r\n]", ' '
+    $row = @($clean, $Title, $Type, $Season, $Episode) -join $sep
+    $rows = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
+    $rows = @($rows | Where-Object { ($_ -split $sep)[0] -cne $clean })
+    $rows += $row
+    Set-Content -Path $Path -Value $rows -Encoding UTF8
+}
+
+function Get-VicineHistory {
+    param([string]$Path)
+    if (-not (Test-Path $Path)) { return @() }
+    $sep = [char]9
+    @(Get-Content $Path | ForEach-Object {
+        $p = $_ -split $sep, 5
+        if ($p.Count -eq 5) {
+            [pscustomobject]@{ Slug = $p[0]; Title = $p[1]; Type = $p[2]; Season = [int]$p[3]; Episode = [int]$p[4] }
+        }
+    })
+}
+
+function Clear-VicineHistory {
+    param([string]$Path)
+    if (Test-Path $Path) { Remove-Item $Path -Force }
+}
+
+function Invoke-VicineDownload {
+    param([Parameter(Mandatory)][string]$Url, [string]$Name, [string]$Directory, [string]$Referer)
+    if (-not (Test-Path $Directory)) { New-Item -ItemType Directory -Path $Directory -Force | Out-Null }
+    $base = Test-VicineNtfsName $Name
+    $target = Join-Path $Directory "$base.mp4"
+    $stage = Join-Path $Directory "$base.part"
+    $argsList = @('--output', $stage)
+    if ($Referer) { $argsList += @('--add-header', "Referer:$Referer") }
+    $argsList += $Url
+    $proc = Start-Process -FilePath 'yt-dlp' -ArgumentList $argsList -Wait -PassThru
+    if ($proc.ExitCode -ne 0) { Remove-Item $stage -Force -ErrorAction SilentlyContinue; return $proc.ExitCode }
+    Move-Item -Path $stage -Destination $target -Force
+    return 0
+}
+
 function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
 
 function Invoke-VicineMain {
