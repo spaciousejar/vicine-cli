@@ -16,6 +16,24 @@ Describe 'downloads' {
         (Get-VicineEpisodeSelection -Range '2--1' -Max 6).Data.Episodes | Should -Be @(2, 3, 4, 5, 6)
     }
 
+    It 'clamps an N-M range that ends beyond the last episode' {
+        $result = Get-VicineEpisodeSelection -Range '4-99' -Max 6
+        $result.Code | Should -Be 0
+        $result.Data.Episodes | Should -Be @(4, 5, 6)
+    }
+
+    It 'returns no episodes when N--1 starts beyond the last episode' {
+        $result = Get-VicineEpisodeSelection -Range '9--1' -Max 6
+        $result.Code | Should -Be 0
+        @($result.Data.Episodes).Count | Should -Be 0
+    }
+
+    It 'returns no episodes when an exact episode is missing' {
+        $result = Get-VicineEpisodeSelection -Range '9' -Max 6
+        $result.Code | Should -Be 0
+        @($result.Data.Episodes).Count | Should -Be 0
+    }
+
     It 'returns no episodes when Max is zero' {
         @((Get-VicineEpisodeSelection -Range '' -Max 0).Data.Episodes).Count | Should -Be 0
         @((Get-VicineEpisodeSelection -Range '-1' -Max 0).Data.Episodes).Count | Should -Be 0

@@ -42,6 +42,18 @@ Describe 'hicine API' {
         $result = @(Select-VicineItem -Items $items -SelectNth $null)
         $result.Count | Should -Be 1
         $result[0].Code | Should -Be 0
-        $result[0].Data.Title | Should -Be 'B'
+        $result[0].Data.Title | Should -Be 'A'
+    }
+
+    It 'auto-picks a single result without prompting' {
+        Mock Read-Host { throw 'unexpected prompt' }
+        $result = Select-VicineItem -Items @([pscustomobject]@{ Title = 'Only' }) -SelectNth $null
+        $result.Code | Should -Be 0
+        $result.Data.Title | Should -Be 'Only'
+    }
+
+    It 'rejects a non-numeric select index' {
+        $items = @([pscustomobject]@{ Title = 'A' })
+        { Select-VicineItem -Items $items -SelectNth 'x' } | Should -Throw '*non-negative integer*'
     }
 }

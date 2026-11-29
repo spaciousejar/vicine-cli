@@ -64,6 +64,7 @@ function Get-VicineConfig {
         DownloadAll = $false
         NoDetach = $false
         ExitAfterPlay = $false
+        TrendingType = ''
     }
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
         $arg = $Arguments[$i]
@@ -72,7 +73,13 @@ function Get-VicineConfig {
             { $_ -in '-A', '--anime', 'anime' } { $cfg.SearchMode = 'anime' }
             '--dub' { $cfg.AnimeMode = 'dub' }
             '--sub' { $cfg.AnimeMode = 'sub' }
-            { $_ -in '-t', '--trending', 'trending' } { $cfg.SearchMode = 'trending' }
+            { $_ -in '-t', '--trending', 'trending' } {
+                $cfg.SearchMode = 'trending'
+                if ($i + 1 -lt $Arguments.Count -and $Arguments[$i + 1] -in @('movies', 'series')) {
+                    $i++
+                    $cfg.TrendingType = if ($Arguments[$i] -eq 'movies') { 'movie' } else { 'series' }
+                }
+            }
             { $_ -in '-r', '--recent', 'recent' } { $cfg.SearchMode = 'recent' }
             { $_ -in '-b', '--browse', 'browse' } {
                 if ($_ -eq 'browse') {
@@ -88,7 +95,7 @@ function Get-VicineConfig {
             }
             { $_ -in '-i', '--info', 'info' } { $cfg.SearchMode = 'info'; $cfg.InfoOnly = $true }
             { $_ -in '-d', '--download' } { $cfg.Player = 'download' }
-            { $_ -in '-D', '--download-all' } { $cfg.DownloadAll = $true; $cfg.InfoOnly = $true; $cfg.SearchMode = 'download_all' }
+            { $_ -in '-D', '--download-all' } { $cfg.DownloadAll = $true; $cfg.InfoOnly = $true }
             { $_ -in '-p', '--player' } { $i++; $cfg.Player = $Arguments[$i] }
             { $_ -in '-q', '--quality' } { $i++; $cfg.Quality = $Arguments[$i].ToLowerInvariant() }
             { $_ -in '-e', '--episode' } { $i++; $cfg.Episodes = $Arguments[$i] }
@@ -154,28 +161,101 @@ function Get-VicineHicineItem {
     return New-VicineResult 0 $response.Json
 }
 
+function Get-VicineHicineGroupEpisodes {
+    param([Parameter(Mandatory)][string]$Token)
+    $headers = @{ Referer = "$($script:HicineBase)/" }
+    $uri = '{0}/hapi/g?k={1}' -f $script:HicineBase, [uri]::EscapeDataString($Token)
+    $response = Invoke-VicineRequest -Uri $uri -Headers $headers
+    if ($response.Code -ne 200 -or -not $response.Json.items) { return New-VicineResult 1 @() }
+    $rows = @($response.Json.items | ForEach-Object {
+        [pscustomobject]@{ Episode = [int]$_.ep }
+    } | Where-Object { $_.Episode -gt 0 })
+    return New-VicineResult 0 $rows
+}
+
 function Select-VicineItem {
     param([object[]]$Items, [string]$SelectNth, [string]$Menu = 'fzf')
     if (-not $Items -or $Items.Count -eq 0) { return New-VicineResult 1 $null }
     if ($null -ne $SelectNth -and $SelectNth -ne '') {
+        if ($SelectNth -notmatch '^\d+$') { throw 'Selection must be a non-negative integer' }
         $index = [int]$SelectNth
         if ($index -lt 0 -or $index -ge $Items.Count) { return New-VicineResult 1 $null }
         return New-VicineResult 0 $Items[$index]
     }
+    if ($Items.Count -eq 1) { return New-VicineResult 0 $Items[0] }
     for ($i = 0; $i -lt $Items.Count; $i++) {
-        Write-Host ('[{0}] {1}' -f $i, $Items[$i].Title)
+        Write-Host ('[{0}] {1}' -f ($i + 1), $Items[$i].Title)
     }
     $answer = Read-Host 'Select number (q to cancel)'
     if ($answer -eq 'q') { return New-VicineResult 2 $null }
-    return Select-VicineItem -Items $Items -SelectNth $answer -Menu $Menu
+    if ($answer -notmatch '^\d+$' -or [int]$answer -lt 1 -or [int]$answer -gt $Items.Count) {
+        return New-VicineResult 2 $null
+    }
+    return Select-VicineItem -Items $Items -SelectNth ([string]([int]$answer - 1)) -Menu $Menu
 }
 
 function Format-VicineItemInfo {
-    param([Parameter(Mandatory)]$Item)
+    param([Parameter(Mandatory)]$Item, [object[]]$Episodes = @())
     $title = if ($Item.Title) { $Item.Title } else { $Item.title }
-    $type = if ($Item.Type) { $Item.Type } else { $Item.contentType }
-    $slug = if ($Item.Slug) { $Item.Slug } elseif ($Item.Id) { $Item.Id } else { $Item.url_slug }
-    return @("Title: $title", "Type: $type", "Slug: $slug")
+    $type = if ($Item.Type) { [string]$Item.Type } elseif ($Item.contentType) { [string]$Item.contentType } elseif ($Item.Id -and -not $Item.Slug) { 'anime' } else { 'movie' }
+    $lines = @("Title: $title", "Type: $type")
+    if ($type -eq 'anime') {
+        $lines += "Episodes: $(@($Episodes).Count)"
+        return $lines
+    }
+    $links = @(ConvertFrom-VicineLinks -Rows @($Item.links))
+    foreach ($link in $links) {
+        $detail = if ($link.Size) { '{0} {1}' -f $link.Quality, $link.Size } else { [string]$link.Quality }
+        $lines += "Available: $detail"
+    }
+    $counts = if ($Item.SeasonEpisodeCounts) { $Item.SeasonEpisodeCounts } else { @{} }
+    foreach ($season in @($counts.Keys | Sort-Object)) {
+        $label = if ([string]$counts[$season] -eq 'archive') { 'archive' } else { "$($counts[$season]) episodes" }
+        $lines += "Season $season ($label)"
+    }
+    return $lines
+}
+
+function Get-VicineHicineInfoItem {
+    param([Parameter(Mandatory)]$Item)
+    $details = Get-VicineHicineItem -Slug ([string]$Item.Slug)
+    if ($details.Code -ne 0) { return New-VicineResult $details.Code $null }
+    $enriched = Add-VicineItemDetails -Item $Item -Details $details.Data
+    $groups = @($enriched.groups | Where-Object { $_ })
+    $links = @($enriched.links | Where-Object { $_ })
+    if ($links.Count -eq 0) {
+        $links = @($groups | Where-Object { $null -eq $_.season -and $_.k } | ForEach-Object {
+            'hapi:{0}:-,{1},{2}' -f $_.k, $_.quality, $_.size
+        })
+    }
+    if ($links.Count -gt 0) { $enriched | Add-Member -NotePropertyName links -NotePropertyValue $links -Force }
+    $counts = @{}
+    foreach ($property in @($enriched.PSObject.Properties | Where-Object { $_.Name -match '^season_\d+$' -and $_.Value })) {
+        $season = [int]$property.Name.Substring(7)
+        $text = [string]$property.Value
+        if ($text -match '^Season ') { $counts[$season] = 'archive'; continue }
+        $numbers = @(ConvertFrom-VicineEpisodes -Rows @($text -split '\r?\n') | ForEach-Object { [int]$_.Episode } | Sort-Object -Unique)
+        if ($numbers.Count -gt 0) { $counts[$season] = $numbers.Count }
+    }
+    if ($counts.Count -eq 0) {
+        $seasons = @($groups | Where-Object { $null -ne $_.season } | ForEach-Object { [int]$_.season } | Sort-Object -Unique)
+        foreach ($season in $seasons) {
+            $numbers = @()
+            $archive = $false
+            foreach ($group in @($groups | Where-Object { [int]$_.season -eq $season })) {
+                if (-not $group.k) { $archive = $true; continue }
+                $found = Get-VicineHicineGroupEpisodes -Token ([string]$group.k)
+                if ($found.Code -eq 0) {
+                    $numbers += @($found.Data | ForEach-Object { [int]$_.Episode } | Where-Object { $_ -gt 0 })
+                }
+            }
+            $numbers = @($numbers | Sort-Object -Unique)
+            if ($numbers.Count -gt 0) { $counts[$season] = $numbers.Count }
+            elseif ($archive) { $counts[$season] = 'archive' }
+        }
+    }
+    $enriched | Add-Member -NotePropertyName SeasonEpisodeCounts -NotePropertyValue $counts -Force
+    return New-VicineResult 0 $enriched
 }
 
 function ConvertFrom-VicineLinks {
@@ -212,11 +292,18 @@ function Resolve-VicineStream {
 
 function Resolve-VicineHicineToken {
     param([Parameter(Mandatory)][string]$Token, [string]$Episode = '')
+    $groupToken = $Token
+    $embeddedEpisode = ''
+    if ($Token -match '^hapi:([^:]+)(?::([^:]+))?$') {
+        $groupToken = $Matches[1]
+        $embeddedEpisode = $Matches[2]
+    }
+    if (-not $Episode -and $embeddedEpisode -and $embeddedEpisode -ne '-') { $Episode = $embeddedEpisode }
     $headers = @{ Referer = "$($script:HicineBase)/" }
-    $group = Invoke-VicineRequest -Uri "$($script:HicineBase)/hapi/g?k=$([uri]::EscapeDataString($Token))" -Headers $headers
+    $group = Invoke-VicineRequest -Uri "$($script:HicineBase)/hapi/g?k=$([uri]::EscapeDataString($groupToken))" -Headers $headers
     if ($group.Code -ne 200 -or -not $group.Json.items) { return New-VicineResult 1 $null }
     $items = @($group.Json.items)
-    $item = if ($Episode) { $items | Where-Object { [string]$_.ep -eq $Episode } | Select-Object -First 1 } else { $items[0] }
+    $item = if ($Episode -and $Episode -ne '-') { $items | Where-Object { [string]$_.ep -eq $Episode } | Select-Object -First 1 } else { $items[0] }
     if (-not $item) { return New-VicineResult 1 $null }
     $streamHost = @($item.hosts) | Where-Object { $_.id -eq 'gdirect' } | Select-Object -First 1
     if (-not $streamHost) { $streamHost = @($item.hosts)[0] }
@@ -263,24 +350,30 @@ function Invoke-VicinePlay {
 }
 
 function Get-VicineEpisodeSelection {
-    param([string]$Range, [int]$Max)
-    if ($Max -lt 1) { return New-VicineResult 0 ([pscustomobject]@{ Episodes = @() }) }
-    if (-not $Range) { return New-VicineResult 0 ([pscustomobject]@{ Episodes = 1..$Max }) }
-    if ($Range -eq '-1') { return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($Max) }) }
+    param([string]$Range, [int]$Max, [int[]]$Available = @())
+    $numbers = if ($Available.Count -gt 0) {
+        @($Available | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+    } elseif ($Max -gt 0) {
+        @(1..$Max)
+    } else {
+        @()
+    }
+    if ($numbers.Count -eq 0) { return New-VicineResult 0 ([pscustomobject]@{ Episodes = @() }) }
+    if (-not $Range) { return New-VicineResult 0 ([pscustomobject]@{ Episodes = $numbers }) }
+    $last = [int]$numbers[-1]
+    if ($Range -eq '-1') { return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($last) }) }
     if ($Range -match '^(\d+)-(\d+)$') {
         $start = [int]$Matches[1]; $end = [int]$Matches[2]
-        if ($start -lt 1 -or $end -lt $start -or $end -gt $Max) { return New-VicineResult 1 $null }
-        return New-VicineResult 0 ([pscustomobject]@{ Episodes = $start..$end })
+        return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($numbers | Where-Object { $_ -ge $start -and $_ -le $end }) })
     }
     if ($Range -match '^(\d+)--1$') {
         $start = [int]$Matches[1]
-        if ($start -lt 1 -or $start -gt $Max) { return New-VicineResult 1 $null }
-        return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($start..$Max) })
+        return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($numbers | Where-Object { $_ -ge $start }) })
     }
     if ($Range -match '^\d+$') {
         $n = [int]$Range
-        if ($n -lt 1 -or $n -gt $Max) { return New-VicineResult 1 $null }
-        return New-VicineResult 0 ([pscustomobject]@{ Episodes = @($n) })
+        $selected = @($numbers | Where-Object { $_ -eq $n })
+        return New-VicineResult 0 ([pscustomobject]@{ Episodes = $selected })
     }
     return New-VicineResult 1 $null
 }
@@ -318,7 +411,11 @@ function Clear-VicineHistory {
 }
 
 function Invoke-VicineDownload {
-    param([Parameter(Mandatory)][string]$Url, [string]$Name, [string]$Directory, [string]$Referer)
+    param([Parameter(Mandatory)][string]$Url, [string]$Name, [string]$Directory, [string]$Referer, [string]$Subdirectory)
+    if ($Subdirectory) {
+        $parts = @($Subdirectory -split '[\\/]+' | Where-Object { $_ } | ForEach-Object { Test-VicineNtfsName $_ })
+        $Directory = Join-Path $Directory ($parts -join [IO.Path]::DirectorySeparatorChar)
+    }
     if (-not (Test-Path $Directory)) { New-Item -ItemType Directory -Path $Directory -Force | Out-Null }
     $base = Test-VicineNtfsName $Name
     $target = Join-Path $Directory "$base.mp4"
@@ -326,9 +423,10 @@ function Invoke-VicineDownload {
     $argsList = @('--output', $stage)
     if ($Referer) { $argsList += @('--add-header', "Referer:$Referer") }
     $argsList += $Url
-    $proc = Start-Process -FilePath 'yt-dlp' -ArgumentList $argsList -Wait -PassThru
+    $launchArgs = @($argsList | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' })
+    $proc = Start-Process -FilePath 'yt-dlp' -ArgumentList $launchArgs -Wait -PassThru
     if ($proc.ExitCode -ne 0) { Remove-Item $stage -Force -ErrorAction SilentlyContinue; return $proc.ExitCode }
-    Move-Item -Path $stage -Destination $target -Force
+    try { Move-Item -Path $stage -Destination $target -Force -ErrorAction Stop } catch { return 1 }
     return 0
 }
 
@@ -451,6 +549,304 @@ function Select-VicineAnimeQuality {
     return $choices[0]
 }
 
+function Get-VicineCatalog {
+    param(
+        [Parameter(Mandatory)][ValidateSet('trending', 'recent', 'browse')][string]$Kind,
+        [string]$Filter = '',
+        [int]$Page = 1,
+        [int]$Limit = 1000
+    )
+    if ($Kind -eq 'browse') {
+        $uri = if ($Filter) { '{0}/hapi/browse?{1}&page={2}' -f $script:HicineBase, $Filter, $Page } else { '{0}/hapi/browse?page={1}' -f $script:HicineBase, $Page }
+    } else {
+        $uri = '{0}/hapi/home' -f $script:HicineBase
+    }
+    $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 12
+    if ($response.Code -ne 200) { return New-VicineResult 1 @() }
+    $key = switch ($Kind) { 'trending' { 'trending' } 'recent' { 'newEps' } default { 'items' } }
+    $rows = @($response.Json.$key)
+    if ($Kind -eq 'trending' -and $Filter) {
+        $rows = @($rows | Where-Object { [string]$_.kind -ceq $Filter -or [string]$_.contentType -ceq $Filter })
+    }
+    if ($rows.Count -eq 0) { return New-VicineResult 1 @() }
+    $items = @($rows | ForEach-Object {
+        $type = if ($_.kind) { [string]$_.kind } else { [string]$_.contentType }
+        if ($Kind -eq 'browse' -and $Filter -match '(^|&)type=anime(&|$)') { $type = 'anime' }
+        [pscustomobject]@{
+            Title  = [string]$_.title
+            Type   = $type
+            Slug   = if ($_.id) { [string]$_.id } else { [string]$_.url_slug }
+            Year   = if ($_.year) { [int]$_.year } else { 0 }
+            Season = if ($_.season) { [int]$_.season } else { 0 }
+            Latest = if ($_.latest) { [int]$_.latest } else { 0 }
+        }
+    })
+    $state = $script:VicineConfig
+    if ($Kind -eq 'browse') {
+        $items = @($items | Select-Object -First $Limit)
+    } elseif (-not $state -or (-not $state.InfoOnly -and -not $state.SelectNth -and -not $state.DownloadAll)) {
+        $items = @($items | Select-Object -First 40)
+    }
+    return New-VicineResult 0 $items
+}
+
+function Invoke-VicineProviderChain {
+    param(
+        [Parameter(Mandatory)][string]$Query,
+        [string]$SelectNth,
+        [switch]$InfoOnly,
+        [switch]$DownloadAll
+    )
+    $found = Get-VicineHicineResults -Query $Query -Page 1
+    if ($found.Code -eq 0) { return $found }
+    if (-not $InfoOnly -or $DownloadAll) {
+        $backup = Get-VicineAnimeResults -Query $Query -Page 1
+        if ($backup.Code -eq 0) {
+            foreach ($item in @($backup.Data)) {
+                if (-not $item.PSObject.Properties.Name -contains 'Type') {
+                    $item | Add-Member -NotePropertyName Type -NotePropertyValue 'anime' -Force
+                }
+            }
+        }
+        return $backup
+    }
+    return $found
+}
+
+function Add-VicineItemDetails {
+    param([Parameter(Mandatory)]$Item, $Details)
+    if ($Details) {
+        foreach ($property in @($Details.PSObject.Properties)) {
+            if ($Item.PSObject.Properties.Name -notcontains $property.Name) {
+                $Item | Add-Member -NotePropertyName $property.Name -NotePropertyValue $property.Value
+            }
+        }
+    }
+    return $Item
+}
+
+function Invoke-VicineAnimeDownloadAll {
+    param(
+        [Parameter(Mandatory)]$Item,
+        [Parameter(Mandatory)][string]$Directory,
+        [string]$Quality = 'best',
+        [string]$Episodes = '',
+        [int[]]$EpisodeNumbers = @(),
+        [string]$HistoryFile = ''
+    )
+    $found = Get-VicineAnimeEpisodes -Id ([string]$Item.Id)
+    if ($found.Code -ne 0) { return [pscustomobject]@{ Downloads = 0; Failed = 1 } }
+    $rows = @($found.Data)
+    if ($EpisodeNumbers.Count -gt 0) {
+        $selected = @($EpisodeNumbers)
+    } else {
+        $numbers = @($rows | ForEach-Object { [int]$_.Number } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+        $max = if ($numbers.Count -gt 0) { [int]$numbers[-1] } else { 0 }
+        $selection = Get-VicineEpisodeSelection -Range $Episodes -Max $max -Available $numbers
+        if ($selection.Code -ne 0) { return [pscustomobject]@{ Downloads = 0; Failed = 1 } }
+        $selected = @($selection.Data.Episodes)
+    }
+    $title = if ($Item.Title) { $Item.Title } else { $Item.title }
+    $occurrences = @{}
+    $done = 0
+    $failed = 0
+    $completed = @()
+    $failedEpisodes = @()
+    foreach ($row in $rows) {
+        $number = [int]$row.Number
+        $occurrence = 1
+        if ($occurrences.ContainsKey($number)) { $occurrence = [int]$occurrences[$number] + 1 }
+        $occurrences[$number] = $occurrence
+        if ($selected -notcontains $number) { continue }
+        $stream = Get-VicineAnimeStream -EpisodeId ([string]$row.Id)
+        if ($stream.Code -ne 0) { $failed++; $failedEpisodes += $number; continue }
+        $variant = Select-VicineAnimeQuality -Variants $stream.Data -Quality $Quality
+        if (-not $variant) { $failed++; $failedEpisodes += $number; continue }
+        $name = 'S{0}E{1:00}' -f $occurrence, $number
+        $subdirectory = '{0}/season-{1}' -f $title, $occurrence
+        $code = Invoke-VicineDownload -Url ([string]$variant.Url) -Name $name -Directory $Directory -Referer $script:AnimeEmbedReferer -Subdirectory $subdirectory
+        if ($code -eq 0) {
+            $done++
+            $completed += [pscustomobject]@{ Season = $occurrence; Episode = $number }
+        } else {
+            $failed++
+            $failedEpisodes += $number
+        }
+    }
+    if ($HistoryFile -and $completed.Count -gt 0) {
+        $last = @($completed | Sort-Object Episode | Select-Object -Last 1)[0]
+        Save-VicineHistory -Path $HistoryFile -Slug ([string]$Item.Id) -Title $title -Type 'anime' -Season 0 -Episode ([int]$last.Episode)
+    }
+    return [pscustomobject]@{ Downloads = $done; Failed = $failed; Completed = @($completed); FailedEpisodes = @($failedEpisodes | Sort-Object -Unique) }
+}
+
+function Invoke-VicineDownloadAll {
+    param(
+        [Parameter(Mandatory)]$Item,
+        [string]$Directory,
+        [string]$Quality = 'best',
+        [string]$Episodes = '',
+        [string]$HistoryFile = ''
+    )
+    if (-not $Directory) { $Directory = (Get-VicineConfig).DownloadDir }
+    if (-not (Test-Path $Directory)) { New-Item -ItemType Directory -Path $Directory -Force | Out-Null }
+    $title = if ($Item.Title) { $Item.Title } else { $Item.title }
+    $groups = @($Item.groups | Where-Object { $_ })
+    $isAnime = [string]$Item.Type -eq 'anime' -or ($Item.Id -and -not $Item.Slug)
+    $done = 0
+    $failedEpisodes = @()
+    $completed = @()
+    if ($groups.Count -gt 0) {
+        $seasons = @($groups | ForEach-Object { if ($_.season) { [int]$_.season } else { 1 } } | Sort-Object -Unique)
+        foreach ($season in $seasons) {
+            $seasonGroups = @($groups | Where-Object { if ($_.season) { [int]$_.season -eq $season } else { $season -eq 1 } })
+            $group = $null
+            if ($Quality -and $Quality -ne 'best' -and $Quality -ne 'worst') {
+                $group = $seasonGroups | Where-Object { [string]$_.quality -eq $Quality } | Select-Object -First 1
+            } elseif ($Quality -eq 'worst') {
+                $group = $seasonGroups | Sort-Object { if ([string]$_.quality -match '(\d+)p') { [int]$Matches[1] } else { 0 } } | Select-Object -First 1
+            } else {
+                $group = $seasonGroups | Sort-Object { if ([string]$_.quality -match '(\d+)p') { [int]$Matches[1] } else { 0 } } | Select-Object -Last 1
+            }
+            if (-not $group) { $group = $seasonGroups[-1] }
+            if (-not $group) { continue }
+            $token = [string]$group.k
+            $found = Get-VicineHicineGroupEpisodes -Token $token
+            if ($found.Code -ne 0) { continue }
+            $numbers = @($found.Data | ForEach-Object { [int]$_.Episode } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+            if ($numbers.Count -eq 0) { continue }
+            $selection = Get-VicineEpisodeSelection -Range $Episodes -Max ([int]$numbers[-1]) -Available $numbers
+            if ($selection.Code -ne 0) { return New-VicineResult 1 ([pscustomobject]@{ Downloads = $done }) }
+            foreach ($number in @($selection.Data.Episodes)) {
+                $episodeToken = 'hapi:{0}:{1}' -f $token, $number
+                $stream = Resolve-VicineHicineToken -Token $episodeToken -Episode ([string]$number)
+                if ($stream.Code -ne 0) { $failedEpisodes += $number; continue }
+                $name = 'S{0}E{1:00}' -f $season, $number
+                $subdirectory = '{0}/season-{1}' -f $title, $season
+                $code = Invoke-VicineDownload -Url ([string]$stream.Data) -Name $name -Directory $Directory -Subdirectory $subdirectory
+                if ($code -eq 0) {
+                    $done++
+                    $completed += [pscustomobject]@{ Season = $season; Episode = $number }
+                } else {
+                    $failedEpisodes += $number
+                }
+            }
+        }
+        if ($HistoryFile -and $completed.Count -gt 0) {
+            $last = @($completed | Sort-Object Season, Episode | Select-Object -Last 1)[0]
+            Save-VicineHistory -Path $HistoryFile -Slug ([string]$Item.Slug) -Title $title -Type 'series' -Season ([int]$last.Season) -Episode ([int]$last.Episode)
+        }
+        if ($isAnime -and $failedEpisodes.Count -gt 0) {
+            $animeItem = $Item
+            if (-not $animeItem.Id) {
+                $matches = Get-VicineAnimeResults -Query ([string]$title) -Page 1
+                if ($matches.Code -eq 0) {
+                    $match = @($matches.Data) | Where-Object { [string]$_.Title -ceq [string]$title } | Select-Object -First 1
+                    if (-not $match) { $match = @($matches.Data) | Where-Object { [string]$_.Title -like "*$title*" } | Select-Object -First 1 }
+                    if ($match) { $animeItem = $match }
+                }
+            }
+            if ($animeItem.Id) {
+                $retry = Invoke-VicineAnimeDownloadAll -Item $animeItem -Directory $Directory -Quality $Quality -Episodes $Episodes -EpisodeNumbers @($failedEpisodes)
+                $done += $retry.Downloads
+                if ($retry.Failed -eq 0) { $failedEpisodes = @() }
+            }
+        }
+        $code = if ($failedEpisodes.Count -gt 0) { 1 } else { 0 }
+        return New-VicineResult $code ([pscustomobject]@{ Downloads = $done })
+    }
+    $links = @($Item.Links | Where-Object { $_ })
+    if ($links.Count -gt 0) {
+        $link = if ($Quality -and $Quality -ne 'best' -and $Quality -ne 'worst') {
+            $links | Where-Object { $_ -like "*$Quality*" } | Select-Object -First 1
+        } else {
+            $links | Select-Object -Last 1
+        }
+        if (-not $link) { $link = $links[-1] }
+        $token = ([string]$link -split ',', 2)[0].Trim()
+        $stream = Resolve-VicineHicineToken -Token $token -Episode '-'
+        if ($stream.Code -ne 0) { return New-VicineResult 1 ([pscustomobject]@{ Downloads = 0 }) }
+        $code = Invoke-VicineDownload -Url ([string]$stream.Data) -Name ([string]$title) -Directory $Directory
+        if ($code -eq 0 -and $HistoryFile) {
+            Save-VicineHistory -Path $HistoryFile -Slug ([string]$Item.Slug) -Title $title -Type 'movie' -Season 0 -Episode 0
+        }
+        return New-VicineResult $code ([pscustomobject]@{ Downloads = if ($code -eq 0) { 1 } else { 0 } })
+    }
+    if ($isAnime -and $Item.Id) {
+        $result = Invoke-VicineAnimeDownloadAll -Item $Item -Directory $Directory -Quality $Quality -Episodes $Episodes -HistoryFile $HistoryFile
+        return New-VicineResult $(if ($result.Failed -gt 0) { 1 } else { 0 }) ([pscustomobject]@{ Downloads = $result.Downloads })
+    }
+    return New-VicineResult 1 ([pscustomobject]@{ Downloads = 0 })
+}
+
+function Invoke-VicineSelectedItem {
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Config)
+    $title = if ($Item.Title) { $Item.Title } else { $Item.title }
+    if ($Config.DownloadAll) {
+        $downloadItem = $Item
+        if (-not $Item.Id) {
+            $details = Get-VicineHicineItem -Slug ([string]$Item.Slug)
+            if ($details.Code -ne 0) { return $details.Code }
+            $downloadItem = Add-VicineItemDetails -Item $Item -Details $details.Data
+        }
+        $done = Invoke-VicineDownloadAll -Item $downloadItem -Directory $Config.DownloadDir -Quality $Config.Quality -Episodes $Config.Episodes -HistoryFile $Config.HistoryFile
+        return $done.Code
+    }
+    if ($Config.InfoOnly) {
+        if ($Item.Slug -and -not $Item.Id) {
+            $details = Get-VicineHicineInfoItem -Item $Item
+            if ($details.Code -ne 0) { return $details.Code }
+            Format-VicineItemInfo $details.Data | ForEach-Object { Write-Output $_ }
+            return 0
+        }
+        $episodes = @()
+        if ($Item.Id -and -not $Item.Slug) {
+            $found = Get-VicineAnimeEpisodes -Id ([string]$Item.Id)
+            if ($found.Code -eq 0) { $episodes = @($found.Data) }
+        }
+        Format-VicineItemInfo $Item -Episodes $episodes | ForEach-Object { Write-Output $_ }
+        return 0
+    }
+    if ($Item.Id -and -not $Item.Slug) {
+        $found = Get-VicineAnimeEpisodes -Id ([string]$Item.Id)
+        if ($found.Code -ne 0) { return $found.Code }
+        $rows = @($found.Data)
+        $max = 0
+        foreach ($row in $rows) { if ([int]$row.Number -gt $max) { $max = [int]$row.Number } }
+        $selection = Get-VicineEpisodeSelection -Range $Config.Episodes -Max $max
+        if ($selection.Code -ne 0) { return $selection.Code }
+        foreach ($number in @($selection.Data.Episodes)) {
+            $episode = $rows | Where-Object { [int]$_.Number -eq $number } | Select-Object -First 1
+            if (-not $episode) { continue }
+            $stream = Get-VicineAnimeStream -EpisodeId ([string]$episode.Id)
+            if ($stream.Code -ne 0) { return $stream.Code }
+            $variant = Select-VicineAnimeQuality -Variants $stream.Data -Quality $Config.Quality
+            if (-not $variant) { return 1 }
+            $code = Invoke-VicinePlay -Url ([string]$variant.Url) -Name ("{0} - Episode {1}" -f $title, $number) -Referer $script:AnimeEmbedReferer -Player ($Config.Player -or 'mpv') -NoDetach ([bool]$Config.NoDetach) -ExitAfterPlay ([bool]$Config.ExitAfterPlay)
+            if ($code -ne 0) { return $code }
+        }
+        return 0
+    }
+    $details = Get-VicineHicineItem -Slug ([string]$Item.Slug)
+    if ($details.Code -ne 0) { return $details.Code }
+    $groups = @($details.Data.groups | Where-Object { $null -eq $_.season })
+    $token = if ($Config.Quality -ne 'best' -and $Config.Quality -ne 'worst') {
+        ($groups | Where-Object { [string]$_.quality -eq $Config.Quality } | Select-Object -First 1).k
+    } else {
+        $groups[-1].k
+    }
+    if (-not $token -and $details.Data.links) {
+        $token = ((@($details.Data.links)[-1] -split ',', 2)[0]).Trim()
+    }
+    if (-not $token) { return 1 }
+    $stream = Resolve-VicineHicineToken -Token ([string]$token)
+    if ($stream.Code -ne 0) { return $stream.Code }
+    if ($Config.Player -eq 'download') {
+        return Invoke-VicineDownload -Url ([string]$stream.Data) -Name ([string]$title) -Directory $Config.DownloadDir
+    }
+    return Invoke-VicinePlay -Url ([string]$stream.Data) -Name ([string]$title) -Player ($Config.Player -or 'mpv') -NoDetach ([bool]$Config.NoDetach) -ExitAfterPlay ([bool]$Config.ExitAfterPlay)
+}
+
 function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
 
 function Invoke-VicineMain {
@@ -460,17 +856,55 @@ function Invoke-VicineMain {
     switch ($cfg.SearchMode) {
         'version' { Write-Host $script:Version; return 0 }
         'help' { Write-VicineHelp; return 0 }
+        'trending' {
+            $found = Get-VicineCatalog -Kind 'trending' -Filter $cfg.TrendingType
+            if ($found.Code -ne 0) { return $found.Code }
+            $chosen = Select-VicineItem -Items $found.Data -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -eq 2) { return 0 }
+            if ($chosen.Code -ne 0) { return $chosen.Code }
+            return Invoke-VicineSelectedItem -Item $chosen.Data -Config $cfg
+        }
+        'recent' {
+            $found = Get-VicineCatalog -Kind 'recent'
+            if ($found.Code -ne 0) { return $found.Code }
+            $chosen = Select-VicineItem -Items $found.Data -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -eq 2) { return 0 }
+            if ($chosen.Code -ne 0) { return $chosen.Code }
+            return Invoke-VicineSelectedItem -Item $chosen.Data -Config $cfg
+        }
+        'browse' {
+            $found = Get-VicineCatalog -Kind 'browse' -Filter $cfg.BrowseType -Page $cfg.BrowsePage -Limit $cfg.BrowseLimit
+            if ($found.Code -ne 0) { return $found.Code }
+            $chosen = Select-VicineItem -Items $found.Data -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -eq 2) { return 0 }
+            if ($chosen.Code -ne 0) { return $chosen.Code }
+            return Invoke-VicineSelectedItem -Item $chosen.Data -Config $cfg
+        }
+        'continue' {
+            $rows = @(Get-VicineHistory -Path $cfg.HistoryFile)
+            if ($rows.Count -eq 0) { return 1 }
+            $items = @($rows | ForEach-Object { [pscustomobject]@{ Title = $_.Title; Type = $_.Type; Slug = $_.Slug } })
+            $chosen = Select-VicineItem -Items $items -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -eq 2) { return 0 }
+            return $chosen.Code
+        }
+        'clear_history' { Clear-VicineHistory -Path $cfg.HistoryFile; return 0 }
+        'anime' {
+            $found = Get-VicineAnimeResults -Query ([string]$cfg.Query) -Page 1
+            if ($found.Code -ne 0) { return $found.Code }
+            $chosen = Select-VicineItem -Items $found.Data -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -eq 2) { return 0 }
+            if ($chosen.Code -ne 0) { return $chosen.Code }
+            return Invoke-VicineSelectedItem -Item $chosen.Data -Config $cfg
+        }
         default {
             if (-not $cfg.Query) { throw 'No search query provided.' }
-            $found = Get-VicineHicineResults $cfg.Query
-            if ($found.Code -eq 1) { return 1 }
+            $found = Invoke-VicineProviderChain -Query $cfg.Query -SelectNth $cfg.SelectNth -InfoOnly:$cfg.InfoOnly -DownloadAll:$cfg.DownloadAll
+            if ($found.Code -ne 0) { return $found.Code }
             $chosen = Select-VicineItem -Items $found.Data -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -eq 2) { return 0 }
             if ($chosen.Code -ne 0) { return $chosen.Code }
-            if ($cfg.InfoOnly) {
-                Format-VicineItemInfo $chosen.Data | ForEach-Object { Write-Output $_ }
-                return 0
-            }
-            return 0
+            return Invoke-VicineSelectedItem -Item $chosen.Data -Config $cfg
         }
     }
 }

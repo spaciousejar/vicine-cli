@@ -17,6 +17,11 @@ Describe 'vicine CLI' {
         $cfg.Quality | Should -Be '2160p'
     }
 
+    It 'maps trending type arguments to filters' {
+        (Get-VicineConfig @('-t', 'movies')).TrendingType | Should -Be 'movie'
+        (Get-VicineConfig @('-t', 'series')).TrendingType | Should -Be 'series'
+    }
+
     It 'maps browse collections to filters' {
         $cfg = Get-VicineConfig @('-b', 'bollywood_movies')
         $cfg.BrowseType | Should -Be 'type=movie&industry=bollywood'
