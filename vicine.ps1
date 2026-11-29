@@ -177,6 +177,90 @@ function Format-VicineItemInfo {
     return @("Title: $title", "Type: $type", "Slug: $slug")
 }
 
+function ConvertFrom-VicineLinks {
+    param([string[]]$Rows)
+    @($Rows | ForEach-Object {
+        $parts = $_ -split ',', 3
+        if ($parts.Count -lt 2) { return }
+        [pscustomobject]@{
+            Url = $parts[0].Trim()
+            Quality = $parts[1].Trim()
+            Size = if ($parts.Count -gt 2) { $parts[2].Trim() } else { '' }
+        }
+    } | Where-Object { $_.Url -match '^https?://' })
+}
+
+function ConvertFrom-VicineEpisodes {
+    param([string[]]$Rows)
+    @($Rows | ForEach-Object {
+        if ($_ -notmatch '^Episode\s+(\d+)\s*:\s*(.+)$') { return }
+        [pscustomobject]@{ Episode = [int]$Matches[1]; Variants = $Matches[2] }
+    })
+}
+
+function Resolve-VicineStream {
+    param([Parameter(Mandatory)][string]$Url, [string]$Referer, [int]$TimeoutSec = 12)
+    if ($Url -notmatch '^https?://') { return New-VicineResult 1 $null }
+    $headers = @{}
+    if ($Referer) { $headers.Referer = $Referer }
+    $response = Invoke-VicineRequest -Uri $Url -Headers $headers -TimeoutSec $TimeoutSec
+    if ($response.Code -lt 200 -or $response.Code -ge 300) { return New-VicineResult 1 $null }
+    if ($response.Content -match '^\s*(<|\{)') { return New-VicineResult 1 $null }
+    return New-VicineResult 0 $Url
+}
+
+function Resolve-VicineHicineToken {
+    param([Parameter(Mandatory)][string]$Token, [string]$Episode = '')
+    $headers = @{ Referer = "$($script:HicineBase)/" }
+    $group = Invoke-VicineRequest -Uri "$($script:HicineBase)/hapi/g?k=$([uri]::EscapeDataString($Token))" -Headers $headers
+    if ($group.Code -ne 200 -or -not $group.Json.items) { return New-VicineResult 1 $null }
+    $items = @($group.Json.items)
+    $item = if ($Episode) { $items | Where-Object { [string]$_.ep -eq $Episode } | Select-Object -First 1 } else { $items[0] }
+    if (-not $item) { return New-VicineResult 1 $null }
+    $streamHost = @($item.hosts) | Where-Object { $_.id -eq 'gdirect' } | Select-Object -First 1
+    if (-not $streamHost) { $streamHost = @($item.hosts)[0] }
+    if (-not $streamHost) { return New-VicineResult 1 $null }
+    $dl = Invoke-VicineRequest -Uri "$($script:HicineBase)/hapi/dl?k=$([uri]::EscapeDataString($streamHost.k))" -Headers $headers
+    if ($dl.Code -ne 200) { return New-VicineResult 1 $null }
+    $option = $dl.Json.ten, $dl.Json.fsl, $dl.Json.server1, $dl.Json.pixel | Where-Object { $_ } | Select-Object -First 1
+    if (-not $option) { return New-VicineResult 1 $null }
+    $go = Invoke-VicineRequest -Uri "$($script:HicineBase)/hapi/go?k=$([uri]::EscapeDataString($option.k))&m=u" -Headers $headers
+    if ($go.Code -ne 200 -or -not $go.Json.url) { return New-VicineResult 1 $null }
+    return New-VicineResult 0 $go.Json.url
+}
+
+function Invoke-VicinePlay {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [string]$Name,
+        [string]$Referer,
+        [string]$Player = 'mpv',
+        [bool]$NoDetach = $false,
+        [bool]$ExitAfterPlay = $false
+    )
+    if ($Url -notmatch '^https?://') { return 1 }
+    $argsList = @()
+    if ($Player -match 'mpv' -and $Referer) {
+        $argsList += "--http-header-fields=Referer:$Referer"
+    } elseif ($Referer) {
+        $argsList += "--http-referrer=$Referer"
+    }
+    if ($Player -match 'mpv') {
+        $argsList += @('--force-seekable=yes', '--no-ytdl', '--cache=yes', '--demuxer-max-bytes=256MiB', '--demuxer-readahead-secs=120', '--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5')
+    }
+    if ($Name) { $argsList += "--force-media-title=$Name" }
+    $argsList += $Url
+    $launchArgs = @($argsList | ForEach-Object {
+        if ($_ -match '\s') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    })
+    if ($NoDetach -or $ExitAfterPlay) {
+        $proc = Start-Process -FilePath $Player -ArgumentList $launchArgs -Wait -PassThru
+        return $proc.ExitCode
+    }
+    Start-Process -FilePath $Player -ArgumentList $launchArgs | Out-Null
+    return 0
+}
+
 function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
 
 function Invoke-VicineMain {
