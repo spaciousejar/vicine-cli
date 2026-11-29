@@ -130,6 +130,53 @@ function Get-VicineConfig {
     return [pscustomobject]$cfg
 }
 
+function Get-VicineHicineResults {
+    param([Parameter(Mandatory)][string]$Query, [int]$Page = 1)
+    $uri = '{0}/hapi/search?q={1}&page={2}' -f $script:HicineBase, [uri]::EscapeDataString($Query), $Page
+    $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 12
+    if ($response.Code -ne 200 -or -not $response.Json.items) { return New-VicineResult 1 @() }
+    $items = @($response.Json.items | ForEach-Object {
+        [pscustomobject]@{
+            Title = [string]$_.title
+            Type = [string]$_.contentType
+            Slug = [string]$_.url_slug
+        }
+    })
+    return New-VicineResult 0 $items
+}
+
+function Get-VicineHicineItem {
+    param([Parameter(Mandatory)][string]$Slug)
+    $uri = '{0}/hapi/t?c={1}' -f $script:HicineBase, [uri]::EscapeDataString($Slug)
+    $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 12
+    if ($response.Code -ne 200 -or -not $response.Json) { return New-VicineResult 1 $null }
+    return New-VicineResult 0 $response.Json
+}
+
+function Select-VicineItem {
+    param([object[]]$Items, [string]$SelectNth, [string]$Menu = 'fzf')
+    if (-not $Items -or $Items.Count -eq 0) { return New-VicineResult 1 $null }
+    if ($null -ne $SelectNth -and $SelectNth -ne '') {
+        $index = [int]$SelectNth
+        if ($index -lt 0 -or $index -ge $Items.Count) { return New-VicineResult 1 $null }
+        return New-VicineResult 0 $Items[$index]
+    }
+    for ($i = 0; $i -lt $Items.Count; $i++) {
+        Write-Host ('[{0}] {1}' -f $i, $Items[$i].Title)
+    }
+    $answer = Read-Host 'Select number (q to cancel)'
+    if ($answer -eq 'q') { return New-VicineResult 2 $null }
+    return Select-VicineItem -Items $Items -SelectNth $answer -Menu $Menu
+}
+
+function Format-VicineItemInfo {
+    param([Parameter(Mandatory)]$Item)
+    $title = if ($Item.Title) { $Item.Title } else { $Item.title }
+    $type = if ($Item.Type) { $Item.Type } else { $Item.contentType }
+    $slug = if ($Item.Slug) { $Item.Slug } elseif ($Item.Id) { $Item.Id } else { $Item.url_slug }
+    return @("Title: $title", "Type: $type", "Slug: $slug")
+}
+
 function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
 
 function Invoke-VicineMain {
@@ -139,7 +186,18 @@ function Invoke-VicineMain {
     switch ($cfg.SearchMode) {
         'version' { Write-Host $script:Version; return 0 }
         'help' { Write-VicineHelp; return 0 }
-        default { throw "Flow for '$($cfg.SearchMode)' is not implemented" }
+        default {
+            if (-not $cfg.Query) { throw 'No search query provided.' }
+            $found = Get-VicineHicineResults $cfg.Query
+            if ($found.Code -eq 1) { return 1 }
+            $chosen = Select-VicineItem -Items $found.Data -SelectNth $cfg.SelectNth -Menu $cfg.Menu
+            if ($chosen.Code -ne 0) { return $chosen.Code }
+            if ($cfg.InfoOnly) {
+                Format-VicineItemInfo $chosen.Data | ForEach-Object { Write-Output $_ }
+                return 0
+            }
+            return 0
+        }
     }
 }
 
