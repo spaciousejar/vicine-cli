@@ -6,6 +6,7 @@ $script:HicineBase = 'https://hicine.biz'
 $script:AnimeBase = 'https://hianime.at'
 $script:UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 $script:AnimeEmbedReferer = 'https://zokoanime.video/'
+$script:AnimeZokoKey = 'otaku-embed-v1'
 $script:VicineConfig = $null
 
 function New-VicineResult {
@@ -329,6 +330,125 @@ function Invoke-VicineDownload {
     if ($proc.ExitCode -ne 0) { Remove-Item $stage -Force -ErrorAction SilentlyContinue; return $proc.ExitCode }
     Move-Item -Path $stage -Destination $target -Force
     return 0
+}
+
+function Get-VicineAnimeResults {
+    param([Parameter(Mandatory)][string]$Query, [int]$Page = 1)
+    $pages = if ($Page -gt 1) { @($Page) } else { @(1, 2) }
+    $rows = @()
+    foreach ($currentPage in $pages) {
+        $uri = '{0}/search?keyword={1}&page={2}' -f $script:AnimeBase, [uri]::EscapeDataString($Query), $currentPage
+        $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 10
+        if ($response.Code -in 403, 429) { return New-VicineResult 1 @() }
+        if ($response.Code -ne 200) { continue }
+        $content = [string]$response.Content -replace '\r?\n', ' '
+        if ($content -match 'challenge|captcha') { return New-VicineResult 1 @() }
+        $anchors = [regex]::Matches($content, 'href="[^"]*/watch/[^"]+"[^>]*title="([^"]*)"[^>]*data-id="([0-9]+)"|href="[^"]*"[^>]*data-id="([^"]+)"[^>]*title="([^"]*)"')
+        foreach ($anchor in $anchors) {
+            $rawTitle = if ($anchor.Groups[1].Success) { $anchor.Groups[1].Value } else { $anchor.Groups[4].Value }
+            $id = if ($anchor.Groups[2].Success) { $anchor.Groups[2].Value } else { $anchor.Groups[3].Value }
+            $title = [System.Net.WebUtility]::HtmlDecode($rawTitle) -replace '[\x00-\x08\x0B-\x1F\x7F]', ''
+            $rows += [pscustomobject]@{ Id = $id; Title = $title }
+        }
+        if ($rows.Count -gt 0) { break }
+    }
+    if ($rows.Count -eq 0) { return New-VicineResult 1 @() }
+    return New-VicineResult 0 $rows
+}
+
+function Get-VicineAnimeEpisodes {
+    param([Parameter(Mandatory)][string]$Id)
+    $animeId = $Id -replace '^.*-', ''
+    $uri = '{0}/api/theme/episode/list/{1}' -f $script:AnimeBase, [uri]::EscapeDataString($animeId)
+    $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 30
+    if ($response.Code -ne 200 -or -not $response.Json -or -not $response.Json.html) { return New-VicineResult 1 @() }
+    $content = [string]$response.Json.html -replace '\r?\n', ' '
+    $seen = @{}
+    $rows = @([regex]::Matches($content, 'data-number="(\d+)"\s+data-id="(\d+)"|data-episode-id="(\d+)"[^>]*>\s*(\d+)') | ForEach-Object {
+        if ($_.Groups[1].Success) {
+            [pscustomobject]@{ Id = $_.Groups[2].Value; Number = [int]$_.Groups[1].Value }
+        } else {
+            [pscustomobject]@{ Id = $_.Groups[3].Value; Number = [int]$_.Groups[4].Value }
+        }
+    } | Where-Object {
+        $key = "$($_.Id)`t$($_.Number)"
+        if ($seen.ContainsKey($key)) { $false } else { $seen[$key] = $true; $true }
+    })
+    if ($rows.Count -eq 0) { return New-VicineResult 1 @() }
+    return New-VicineResult 0 $rows
+}
+
+function ConvertFrom-VicineZokoPayload {
+    param([Parameter(Mandatory)][string]$Payload)
+    try { $bytes = [Convert]::FromBase64String($Payload) } catch { return '' }
+    $keyBytes = [Text.Encoding]::ASCII.GetBytes($script:AnimeZokoKey)
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        $bytes[$i] = $bytes[$i] -bxor $keyBytes[$i % $keyBytes.Length]
+    }
+    return [Text.Encoding]::UTF8.GetString($bytes)
+}
+
+function ConvertFrom-VicineAnimeVariants {
+    param([string]$Content, [string]$MasterUrl)
+    $base = $MasterUrl.Substring(0, $MasterUrl.LastIndexOf('/') + 1)
+    $resolution = ''
+    $variants = @()
+    foreach ($line in ($Content -split '\r?\n')) {
+        if ($line -match 'RESOLUTION=\d+x(\d+)') { $resolution = $Matches[1] }
+        if ($line -match '^(?:(\d+)/index\.m3u8|https?://\S*index\.m3u8)$') {
+            $height = $resolution
+            if (-not $height) { $height = $Matches[1] }
+            if (-not $height) { $height = [regex]::Match($line, '/(\d+)/index\.m3u8$').Groups[1].Value }
+            if (-not $height) { continue }
+            $url = if ($line -match '^https?://') { $line } else { $base + $line }
+            $variants += [pscustomobject]@{ Quality = ('{0}p' -f $height); Url = $url }
+            $resolution = ''
+        }
+    }
+    return @($variants | Sort-Object { [int]($_.Quality -replace 'p$', '') } -Descending)
+}
+
+function Get-VicineAnimeStream {
+    param([Parameter(Mandatory)][string]$EpisodeId, [string]$Mode)
+    if (-not $Mode) {
+        $Mode = if ($script:VicineConfig) { $script:VicineConfig.AnimeMode } elseif ($env:VICINE_ANIME_MODE) { $env:VICINE_ANIME_MODE } else { 'dub' }
+    }
+    $uri = '{0}/api/theme/episode/servers?episodeId={1}' -f $script:AnimeBase, [uri]::EscapeDataString($EpisodeId)
+    $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 10
+    if ($response.Code -ne 200) { return New-VicineResult 1 @() }
+    $html = if ($response.Json -and $response.Json.html) { [string]$response.Json.html } else { [string]$response.Content }
+    $pattern = 'server-item(?=[^>]*\bdata-type="{0}")(?=[^>]*\bdata-server-name="ZokoAnime")(?=[^>]*\bdata-hash="([^"]+)")[^>]*>'
+    $server = [regex]::Match($html, [string]::Format($pattern, [regex]::Escape($Mode)))
+    if (-not $server.Success) { return New-VicineResult 1 @() }
+    try { $embed = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($server.Groups[1].Value)) } catch { return New-VicineResult 1 @() }
+    if ($embed -notmatch '^https?://') { return New-VicineResult 1 @() }
+    $page = Invoke-VicineRequest -Uri $embed -Headers @{ Referer = $script:AnimeEmbedReferer } -TimeoutSec 15
+    if ($page.Code -ne 200) { return New-VicineResult 1 @() }
+    $blob = [regex]::Match([string]$page.Content, 'window\.__P\s*=\s*"([^"]+)"')
+    if (-not $blob.Success) { return New-VicineResult 1 @() }
+    $decoded = ConvertFrom-VicineZokoPayload $blob.Groups[1].Value
+    $src = [regex]::Match($decoded, '"src"\s*:\s*"([^"]+)"').Groups[1].Value
+    if ($src -notmatch '^https?://') { return New-VicineResult 1 @() }
+    $playlist = Invoke-VicineRequest -Uri $src -Headers @{ Referer = $script:AnimeEmbedReferer } -TimeoutSec 15
+    if ($playlist.Code -ne 200) { return New-VicineResult 1 @() }
+    $variants = @(ConvertFrom-VicineAnimeVariants -Content $playlist.Content -MasterUrl $src)
+    if ($variants.Count -eq 0) { $variants = @([pscustomobject]@{ Quality = 'auto'; Url = $src }) }
+    return New-VicineResult 0 $variants
+}
+
+function Select-VicineAnimeQuality {
+    param([object[]]$Variants, [string]$Quality)
+    if (-not $Variants -or $Variants.Count -eq 0) { return $null }
+    $choices = @($Variants)
+    if ($Quality -eq 'worst') {
+        $numbered = @($choices | Where-Object { [string]$_.Quality -match '^\d+p$' })
+        if ($numbered.Count -gt 0) { return $numbered[-1] }
+    }
+    if ($Quality -and $Quality -ne 'best' -and $Quality -ne 'worst') {
+        $match = $choices | Where-Object { ('{0}>{1}' -f $_.Quality, $_.Url) -like "*$Quality*" } | Select-Object -First 1
+        if ($match) { return $match }
+    }
+    return $choices[0]
 }
 
 function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
