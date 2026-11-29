@@ -8,7 +8,7 @@
         "yt-dlp"
     ],
     "url": "https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/vicine.ps1",
-    "hash": "88b5a65cbc8ce2c2abb8958e9c06310bfbcafa670eac059bf6072e4e7acce6b3",
+    "hash": "8cb7482e1c0f6925da5c02e7723af4b562b96139dc29054276cdd58bb35f3bd9",
     "installer": {
         "script": "$cmd = '@echo off' + [Environment]::NewLine + 'pwsh -NoProfile -ExecutionPolicy Bypass -File \"' + $dir + '\\vicine.ps1\" %*'; Set-Content -Path \"$dir\\vicine.cmd\" -Value $cmd -Encoding Ascii"
     },

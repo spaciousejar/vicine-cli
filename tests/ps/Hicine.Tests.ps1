@@ -39,7 +39,7 @@ Describe 'hicine API' {
             [pscustomobject]@{ Title = 'A' },
             [pscustomobject]@{ Title = 'B' }
         )
-        $result = @(Select-VicineItem -Items $items -SelectNth $null)
+        $result = @(Select-VicineItem -Items $items -SelectNth $null -Menu 'vicine-no-such-menu')
         $result.Count | Should -Be 1
         $result[0].Code | Should -Be 0
         $result[0].Data.Title | Should -Be 'A'
