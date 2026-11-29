@@ -4,6 +4,12 @@ For usage and install options see the [README](README.md); for contribution
 rules [CONTRIBUTING](CONTRIBUTING.md). What follows is how the scraping
 works.
 
+Windows users run `vicine.ps1`, a PowerShell 7.7.0 port. The port mirrors the
+shell function names and call order. `tests/ps` holds the Pester 5 suite. Keep
+both implementations aligned when you change a provider or a flag. The Scoop
+manifest pins the SHA-256 hash of `vicine.ps1`. Recompute that hash after every
+script change.
+
 vicine reads two backends: **hicine** (movies/series) through its public
 `/hapi` JSON API at `https://hicine.biz`, and **hianime** (anime) through
 HTTP/HTML. Both are plain HTTP calls wrapped in POSIX shell — no build step,

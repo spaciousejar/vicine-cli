@@ -847,7 +847,104 @@ function Invoke-VicineSelectedItem {
     return Invoke-VicinePlay -Url ([string]$stream.Data) -Name ([string]$title) -Player ($Config.Player -or 'mpv') -NoDetach ([bool]$Config.NoDetach) -ExitAfterPlay ([bool]$Config.ExitAfterPlay)
 }
 
-function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
+function Write-VicineHelp { Write-Host "vicine $script:Version`nUsage: vicine [options] [query]`nOptions: -s -A -t -r -b -q -e -n -c -C -U --uninstall -i -d -D -p -V -h --dub --sub --rofi --dmenu --no-detach --exit-after-play --download-dir --page --limit" }
+
+function Update-VicineScript {
+    param([string]$Path = $PSCommandPath)
+
+    $uri = if ($env:VICINE_UPDATE_URL) { $env:VICINE_UPDATE_URL } else { 'https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/vicine.ps1' }
+    if ($uri -notmatch '^https://raw\.githubusercontent\.com/spaciousejar/vicine-cli/(.+)$') {
+        [Console]::Error.WriteLine("vicine refuses this update source: $uri")
+        return 1
+    }
+    $updatePath = $Matches[1]
+    if ($updatePath -like '*..*' -or $updatePath -like '*%*') {
+        [Console]::Error.WriteLine("The update path has a dot segment or an encoded segment: $uri")
+        return 1
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        [Console]::Error.WriteLine("vicine cannot find the installed script: $Path")
+        return 1
+    }
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    Write-Host 'Checking for updates.'
+    $response = Invoke-VicineRequest -Uri $uri -TimeoutSec 20
+    if ($response.Code -ne 200) {
+        [Console]::Error.WriteLine("vicine cannot fetch the update: $uri")
+        return 1
+    }
+
+    $pattern = '(?m)^\$script:Version\s*=\s*''([^'']+)'''
+    $currentText = [regex]::Match((Get-Content -LiteralPath $fullPath -Raw), $pattern).Groups[1].Value
+    $remoteText = [regex]::Match([string]$response.Content, $pattern).Groups[1].Value
+    if (-not $currentText -or -not $remoteText) {
+        [Console]::Error.WriteLine('The update response has no version marker.')
+        return 1
+    }
+    try {
+        $current = [version]($currentText -replace '[^0-9.]', '')
+        $remote = [version]($remoteText -replace '[^0-9.]', '')
+    } catch {
+        [Console]::Error.WriteLine('A version is not valid in the installed script or the update response.')
+        return 1
+    }
+    if ($remote -eq $current) {
+        Write-Host "Already up to date ($currentText)"
+        return 0
+    }
+    if ($remote -lt $current) {
+        [Console]::Error.WriteLine("The remote version is not newer. Remote: $remoteText. Local: $currentText.")
+        return 1
+    }
+
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput([string]$response.Content, [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) {
+        [Console]::Error.WriteLine('The fetched script has a parse error. vicine did not replace the installed script.')
+        return 1
+    }
+
+    $tmp = Join-Path (Split-Path -Parent $fullPath) ('.vicine.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        Set-Content -LiteralPath $tmp -Value ([string]$response.Content) -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $tmp -Destination $fullPath -Force -ErrorAction Stop
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        [Console]::Error.WriteLine("vicine cannot write the installed script: $fullPath")
+        return 1
+    }
+    Write-Host "Updated: $currentText -> $remoteText"
+    return 0
+}
+
+function Uninstall-VicineScript {
+    param([string]$Path = $PSCommandPath)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        [Console]::Error.WriteLine("vicine cannot find the installed script: $Path")
+        return 1
+    }
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $answer = Read-Host "Remove $fullPath? [y/N]"
+    if ($answer -notin @('y', 'Y', 'yes', 'YES')) {
+        Write-Warning 'Uninstall cancelled.'
+        return 0
+    }
+    try {
+        Remove-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+    } catch {
+        [Console]::Error.WriteLine("vicine cannot remove the installed script: $fullPath")
+        return 1
+    }
+    Write-Host "Uninstalled $fullPath"
+    $cfg = if ($script:VicineConfig) { $script:VicineConfig } else { Get-VicineConfig @() }
+    $historyDir = Split-Path -Parent $cfg.HistoryFile
+    if (Test-Path -LiteralPath $historyDir -PathType Container) {
+        Write-Warning "vicine kept the watch history at $historyDir. Remove that directory if you do not want the history."
+    }
+    return 0
+}
 
 function Invoke-VicineMain {
     param([string[]]$Arguments = @())
@@ -889,6 +986,8 @@ function Invoke-VicineMain {
             return $chosen.Code
         }
         'clear_history' { Clear-VicineHistory -Path $cfg.HistoryFile; return 0 }
+        'update' { return Update-VicineScript -Path $PSCommandPath }
+        'uninstall' { return Uninstall-VicineScript -Path $PSCommandPath }
         'anime' {
             $found = Get-VicineAnimeResults -Query ([string]$cfg.Query) -Page 1
             if ($found.Code -ne 0) { return $found.Code }

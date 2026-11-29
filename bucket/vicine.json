@@ -4,16 +4,13 @@
     "homepage": "https://github.com/spaciousejar/vicine-cli",
     "license": "GPL-3.0",
     "depends": [
-        "git",
-        "jq",
-        "fzf",
+        "powershell",
         "yt-dlp"
     ],
-    "url": "https://github.com/spaciousejar/vicine-cli/archive/refs/tags/v1.9.1.tar.gz",
-    "hash": "c2094a629e2bdcb408e6a4fdd310a67e9100fd92af148ba84fd0031e22121afc",
-    "extract_dir": "vicine-cli-$version",
+    "url": "https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/vicine.ps1",
+    "hash": "88b5a65cbc8ce2c2abb8958e9c06310bfbcafa670eac059bf6072e4e7acce6b3",
     "installer": {
-        "script": "$bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\\bash.exe'; Set-Content -Path \"$dir\\vicine.cmd\" -Value \"@echo off`r`n@`\"$bash`\" `\"$dir\\vicine`\" %*\" -Encoding Ascii"
+        "script": "$cmd = '@echo off' + [Environment]::NewLine + 'pwsh -NoProfile -ExecutionPolicy Bypass -File \"' + $dir + '\\vicine.ps1\" %*'; Set-Content -Path \"$dir\\vicine.cmd\" -Value $cmd -Encoding Ascii"
     },
     "bin": [
         "vicine.cmd"

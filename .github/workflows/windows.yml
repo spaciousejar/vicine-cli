@@ -1,0 +1,52 @@
+name: windows
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pester:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install PowerShell 7.7.0
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'powershell-7.7.0-win-x64.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'powershell-7.7.0'
+          $uri = 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip'
+          Invoke-WebRequest -Uri $uri -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne '7C74E03B20A75B59715847439D046A6214B1863EE79B187872980F139BB4A05F') {
+              throw 'PowerShell archive hash did not match.'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $pwsh = Join-Path $dir 'pwsh.exe'
+          $version = & $pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          if ($version -ne '7.7.0') {
+              throw 'Downloaded PowerShell version was not 7.7.0.'
+          }
+
+      - name: Install Pester 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pwsh = Join-Path $env:RUNNER_TEMP 'powershell-7.7.0\pwsh.exe'
+          & $pwsh -NoProfile -Command 'Install-Module Pester -Scope CurrentUser -Force -MinimumVersion 5.0.0 -MaximumVersion 5.99.99'
+          $version = & $pwsh -NoProfile -Command '(Get-Module Pester -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()'
+          if ($version -notlike '5.*') {
+              throw 'Installed Pester version is not 5.x.'
+          }
+
+      - name: Run Pester
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pwsh = Join-Path $env:RUNNER_TEMP 'powershell-7.7.0\pwsh.exe'
+          & $pwsh -NoProfile -Command 'Invoke-Pester -Path tests/ps -Output Detailed'

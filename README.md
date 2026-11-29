@@ -110,8 +110,9 @@ nix profile install github:spaciousejar/vicine-cli
 
 ### Scoop (Windows)
 
-The `vicine` command wraps the Git Bash `bash.exe` that ships with the
-`git` dependency, so no extra WSL/terminal setup is needed:
+vicine runs natively in PowerShell 7.7.0 or newer. The Scoop manifest installs
+`powershell` and `yt-dlp`, then creates a `vicine.cmd` shim that calls `pwsh`.
+Git Bash and WSL are not needed.
 
 ```sh
 scoop bucket add extras          # mpv and friends live here
@@ -119,8 +120,12 @@ scoop bucket add vicine-cli https://github.com/spaciousejar/vicine-cli
 scoop install vicine-cli/vicine
 ```
 
-Add a player (`scoop install extras/mpv`, IINA, or VLC) — vicine has no
-bundled player on Windows; `yt-dlp` from `extras` enables downloads.
+Add a player with `scoop install extras/mpv`, IINA, or VLC. vicine does not
+bundle a player.
+
+The manifest downloads the raw `vicine.ps1` file from `master` and pins its
+SHA-256 hash. When you cut a release, update the manifest `version`, `url`, and
+`hash` together. Do not reuse the hash from an older tag.
 
 ### Termux (Android)
 
