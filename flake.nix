@@ -14,11 +14,11 @@
         in rec {
           default = pkgs.stdenvNoCC.mkDerivation {
             pname = "vicine";
-            version = "1.9.1";
+            version = "1.9.2";
 
             src = pkgs.fetchurl {
-              url = "https://github.com/spaciousejar/vicine-cli/archive/refs/tags/v1.9.1.tar.gz";
-              sha256 = "c2094a629e2bdcb408e6a4fdd310a67e9100fd92af148ba84fd0031e22121afc";
+              url = "https://github.com/spaciousejar/vicine-cli/archive/refs/tags/v1.9.2.tar.gz";
+              sha256 = "1ad779155da128275e24fdae2d0a932b5c81f007badc530688100abd6e0a3600";
             };
 
             dontBuild = true;
