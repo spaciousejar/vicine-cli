@@ -34,6 +34,7 @@ jobs:
           echo "latest tag: v$ver"
 
           sha="$(curl -fsSL "https://github.com/spaciousejar/vicine-cli/archive/refs/tags/v${ver}.tar.gz" | sha256sum | cut -d' ' -f1)"
+          script_sha="$(sha256sum vicine.ps1 | cut -d' ' -f1)"
 
           fail=0
           check() { # file, needle, human label
@@ -47,7 +48,7 @@ jobs:
           check vicine              "version_number=\"$ver\""   "script version"
           check package.json        "\"version\": \"$ver\""     "npm version"
           check bucket/vicine.json  "\"version\": \"$ver\""    "scoop version"
-          check bucket/vicine.json  "\"hash\": \"$sha\""        "scoop hash"
+          check bucket/vicine.json  "\"hash\": \"$script_sha\"" "scoop hash"
           check flake.nix           "version = \"$ver\""        "flake version"
           check flake.nix           "sha256 = \"$sha\""         "flake sha"
           check aur/PKGBUILD        "pkgver=$ver"              "AUR pkgver"

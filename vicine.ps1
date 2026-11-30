@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 #Requires -Version 7.7
 
-$script:Version = '1.9.1'
+$script:Version = '1.9.2'
 $script:HicineBase = 'https://hicine.biz'
 $script:AnimeBase = 'https://hianime.at'
 $script:UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
