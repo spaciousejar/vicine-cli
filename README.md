@@ -116,6 +116,14 @@ vicine runs natively in PowerShell 7.7.0 or newer. The Scoop manifest installs
 `pwsh` and `yt-dlp`, then creates a `vicine.cmd` shim that calls `pwsh`.
 Git Bash and WSL are not needed.
 
+You need Scoop first. In PowerShell:
+
+```powershell
+irm get.scoop.sh | iex
+```
+
+Skip that step if `scoop` already works. Then:
+
 ```sh
 scoop bucket add extras          # mpv and friends live here
 scoop bucket add vicine-cli https://github.com/spaciousejar/vicine-cli

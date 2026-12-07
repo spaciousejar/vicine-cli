@@ -28,7 +28,10 @@ All on `master`, CI green:
    - `$script:Version = 'X.Y.Z'` in `vicine.ps1`
    - `"version": "X.Y.Z"` in `package.json`
    - CHANGELOG: move `[Unreleased]` to `[X.Y.Z] - <date>`, leave a fresh
-     `[Unreleased]` header on top
+     `[Unreleased]` header on top. **Remember: add that specific
+     changelog to the release** — the `[X.Y.Z]` section must list this
+     release's actual changes before tagging. A version bump with an
+     empty or generic section is not a finished release.
 2. **Check** `sh -n vicine`, `sh tests/*.sh`, and the Pester suite. The CI
    matrix covers `bash`/`dash`, and the Windows job runs PowerShell 7.7.0.
 3. **Commit**: `release: vX.Y.Z`.
