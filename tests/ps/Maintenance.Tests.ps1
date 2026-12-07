@@ -57,6 +57,7 @@ Describe 'maintenance' {
     It 'adds PowerShell 7 to the Scoop manifest' {
         $manifest = Get-VicineManifest
         $manifest.depends | Should -Contain 'pwsh'
+        $manifest.depends | Should -Contain 'git'
         $manifest.depends | Should -Not -Contain 'powershell'
         $manifest.bin | Should -Contain 'vicine.cmd'
     }
@@ -77,7 +78,7 @@ Describe 'maintenance' {
         $manifest.installer.script | Should -Match 'pwsh'
         $manifest.installer.script | Should -Match 'vicine\.cmd'
         $manifest.PSObject.Properties.Name | Should -Not -Contain 'extract_dir'
-        foreach ($dep in @('git', 'jq', 'fzf')) {
+        foreach ($dep in @('jq', 'fzf')) {
             $manifest.depends | Should -Not -Contain $dep
         }
     }

@@ -5,7 +5,8 @@
     "license": "GPL-3.0",
     "depends": [
         "pwsh",
-        "yt-dlp"
+        "yt-dlp",
+        "git"
     ],
     "url": "https://raw.githubusercontent.com/spaciousejar/vicine-cli/refs/tags/v1.9.3/vicine.ps1",
     "hash": "fc343b958e5470a16edb8b79f2d5d94bb6740bf1f0de968e5b2f4dae0ad279aa",

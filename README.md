@@ -113,7 +113,7 @@ nix profile install github:spaciousejar/vicine-cli
 ### Scoop (Windows)
 
 vicine runs natively in PowerShell 7.7.0 or newer. The Scoop manifest installs
-`pwsh` and `yt-dlp`, then creates a `vicine.cmd` shim that calls `pwsh`.
+`pwsh`, `yt-dlp`, and `git`, then creates a `vicine.cmd` shim that calls `pwsh`.
 Git Bash and WSL are not needed.
 
 You need Scoop first. In PowerShell:
@@ -122,7 +122,8 @@ You need Scoop first. In PowerShell:
 irm get.scoop.sh | iex
 ```
 
-Skip that step if `scoop` already works. Then:
+Skip that step if `scoop` already works. Scoop uses Git to add buckets; if
+`scoop bucket add` complains about Git, run `scoop install git` first. Then:
 
 ```sh
 scoop bucket add extras          # mpv and friends live here
