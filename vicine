@@ -193,6 +193,7 @@ cleanup() {
     [ -n "${_hist_stage:-}" ] && rm -f "$_hist_stage"
     [ -n "${_hist_sig:-}" ] && rm -f "$_hist_sig"
     [ -n "${_hist_lock:-}" ] && rm -rf "$_hist_lock"
+    [ -n "${_rs_tmp:-}" ] && rm -f "$_rs_tmp"
     exit "$_exit_code"
 }
 
@@ -253,6 +254,8 @@ hicine_host_url() { # $1 = host token, [$2 = scratch file]
         hicine_get "/hapi/go?k=$(henc "$_hu_okey")&m=u" "$_hu_out"
         _hu_url="$(jq -r '.url // empty' "$_hu_out")"
         [ -n "$_hu_url" ] || continue
+        # provider text must never reach curl as an option (see is_http_url)
+        is_http_url "$_hu_url" || continue
         [ -z "$_hu_fallback" ] && _hu_fallback="$_hu_url"
         # Probe only first 2 direct options to cap latency.
         if [ "$_hu_kind" = "d" ]; then
@@ -859,7 +862,13 @@ update_history() {
     # the trailing newline and break wc -l in cmd_history.
     _title="$(printf '%s' "$_title" | tr '\t\n' '  ')"
     printf "%s\t%s\t%s\t%s\t%s\n" "$_slug" "$_title" "$_type" "$_season" "$_ep" >> "$_hist_stage"
-    mv "$_hist_stage" "$histfile"; _hist_stage=""
+    if mv "$_hist_stage" "$histfile"; then
+        _hist_stage=""
+        _hist_rc=0
+    else
+        # keep the stage so the EXIT trap removes it, and report the lost row
+        _hist_rc=1
+    fi
     # release only my own lock: the shared path might describe someone
     # else's pid if my holder state went stale underneath me. A mkdir
     # fallback lock carries the pid in its dir (see acquire above).
@@ -869,6 +878,7 @@ update_history() {
         [ "$(head -n1 "$_hist_lock" 2>/dev/null)" = "$$" ] && rm -f "$_hist_lock"
     fi
     rm -f "$_hist_sig"; _hist_lock=""; _hist_sig=""
+    [ "$_hist_rc" -eq 0 ] || { warn "Could not update watch history: $histfile"; return 1; }
 }
 
 cmd_history() {
@@ -1026,7 +1036,7 @@ _stage_ok() {
         # text bodies a CDN returns for a 200-with-error-page. No real media
         # container starts with any of these (ftyp/1A45DFA3/RIFF/OggS/PK are
         # what real files begin with), so nothing legitimate is rejected.
-        \<\!\ *|\<\!DOCT*|\<html*|\<HTML*|\<\?xml*|\{*|\[*|"Access denied"*|"Not Found"*|"Not found"*|"Forbidden"*)
+        \<\!*|\<html*|\<HTML*|\<\?xml*|\{*|\[*|"Access denied"*|"Not Found"*|"Not found"*|"Forbidden"*)
             rm -f "$1"
             return 1 ;;
     esac
@@ -1159,10 +1169,10 @@ do_download() {
     # there is no local-manifest branch here — the URL is used as-is
     if command -v yt-dlp >/dev/null 2>&1; then
         if [ -n "$_ref" ]; then
-            yt-dlp $_yt --no-playlist --referer "$_ref" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -o "$_dl_file" "$_url"
+            yt-dlp $_yt --no-playlist --referer "$_ref" --no-skip-unavailable-fragments --fragment-retries 5 --socket-timeout 30 -N 16 -o "$_dl_file" "$_url"
             _rc=$?
         else
-            yt-dlp $_yt --no-playlist --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -o "$_dl_file" "$_url"
+            yt-dlp $_yt --no-playlist --no-skip-unavailable-fragments --fragment-retries 5 --socket-timeout 30 -N 16 -o "$_dl_file" "$_url"
             _rc=$?
         fi
         # user interrupt (Ctrl-C): stop here — no ffmpeg/curl re-download
@@ -1191,9 +1201,9 @@ do_download() {
         if [ "$_rc" -ne 0 ]; then
             rm -f "$_dl_file" "$_pt"
             if [ -n "$_ref" ]; then
-                yt-dlp $_yt --no-playlist --referer "$_ref" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -o "$_dl_base.%(ext)s" "$_url"
+                yt-dlp $_yt --no-playlist --referer "$_ref" --no-skip-unavailable-fragments --fragment-retries 5 --socket-timeout 30 -N 16 -o "$_dl_base.%(ext)s" "$_url"
             else
-                yt-dlp $_yt --no-playlist --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -o "$_dl_base.%(ext)s" "$_url"
+                yt-dlp $_yt --no-playlist --no-skip-unavailable-fragments --fragment-retries 5 --socket-timeout 30 -N 16 -o "$_dl_base.%(ext)s" "$_url"
             fi
             _rc=$?
             if [ "$_rc" -ge 130 ]; then warn "Interrupted."; rm -f "$_dl_base".* 2>/dev/null; return "$_rc"; fi
@@ -1210,11 +1220,12 @@ do_download() {
     # fallbacks don't resume — start clean
     rm -f "$_pt" "$_pt.part"
     if command -v ffmpeg >/dev/null 2>&1; then
+        # -rw_timeout is a 60s I/O stall limit (microseconds), not a total cap
         if [ -n "$_ref" ]; then
-            ffmpeg -y -extension_picky 0 -loglevel error -headers "Referer: $_ref\r\n" -i "$_url" -c copy "$_pt" 2>/dev/null
+            ffmpeg -y -extension_picky 0 -loglevel error -rw_timeout 60000000 -headers "Referer: $_ref\r\n" -i "$_url" -c copy "$_pt" 2>/dev/null
             _rc=$?
         else
-            ffmpeg -y -extension_picky 0 -loglevel error -i "$_url" -c copy "$_pt" 2>/dev/null
+            ffmpeg -y -extension_picky 0 -loglevel error -rw_timeout 60000000 -i "$_url" -c copy "$_pt" 2>/dev/null
             _rc=$?
         fi
         if [ "$_rc" -ge 130 ]; then
@@ -1228,12 +1239,13 @@ do_download() {
         rm -f "$_pt"
     fi
     # curl: -f makes HTTP errors (403/404) fail instead of saving the error
-    # body and claiming success
+    # body and claiming success. speed-time/speed-limit abort a stalled
+    # transfer without capping the size of a legitimately slow download.
     if [ -n "$_ref" ]; then
-        $curl_exe $curl_to -fL -e "$_ref" --progress-bar -o "$_pt" "$_url"
+        $curl_exe $curl_to -fL --speed-time 60 --speed-limit 1024 -e "$_ref" --progress-bar -o "$_pt" "$_url"
         _rc=$?
     else
-        $curl_exe $curl_to -fL --progress-bar -o "$_pt" "$_url"
+        $curl_exe $curl_to -fL --speed-time 60 --speed-limit 1024 --progress-bar -o "$_pt" "$_url"
         _rc=$?
     fi
     if [ "$_rc" -ge 130 ]; then
@@ -1418,15 +1430,15 @@ play_season_zip() {
         return 1
     fi
     info "Playing ${_title} :: ${_label}"
+    _zspec="$(sanitize "$_title")"
+    mkdir -p "$download_dir"
+    # the label is remote text — flatten it to one sanitised path
+    # component so it cannot traverse out of the download dir via .. or /
+    _zlabel="$(printf "%s" "${_label##*/}" | sed 's/[^a-zA-Z0-9 ._-]//g')"
     case "$_resolved" in
         *.zip|*.zip?*)
             # whole-season archive: not streamable — download it instead
             info "Season $_z_sn is a ZIP archive — downloading instead of streaming."
-            _zspec="$(sanitize "$_title")"
-            mkdir -p "$download_dir"
-            # the label is remote text — flatten it to one sanitised path
-            # component so it cannot traverse out of the download dir via .. or /
-            _zlabel="$(printf "%s" "${_label##*/}" | sed 's/[^a-zA-Z0-9 ._-]//g')"
             do_download "$_resolved" "${_zspec}/season-${_z_sn}/${_zlabel}"
             _zrc=$?
             # only record it if it actually landed, like every other download path
@@ -1434,6 +1446,11 @@ play_season_zip() {
             return "$_zrc"
             ;;
     esac
+    # -D reaches here for a non-zip archive file: download it, do not play it
+    if [ "${download_all_mode:-0}" = 1 ] || [ "${player_function:-}" = "download" ]; then
+        do_download "$_resolved" "${_zspec}/season-${_z_sn}/${_zlabel}"
+        return $?
+    fi
     play_url "$_resolved" "${_title} :: ${_label}"
     _pl_rc=$?
     [ "$exit_after_play" = 1 ] && exit "$_pl_rc"
@@ -1484,9 +1501,18 @@ prompt_action() {
         case "$requested_eps" in
             "" )
                 if [ "$_ep_total" -eq 1 ]; then
-                    _cur_ep=1
+                    _cur_ep="$(printf '%s\n' "$_ep_list" | head -1 | cut -f1)"
                 elif [ -n "$resume_ep" ]; then
-                    _cur_ep="$resume_ep"
+                    case "$resume_ep" in
+                        ''|*[!0-9]*) _resume_ok=0 ;;
+                        *) printf "%s\n" "$_ep_list" | cut -f1 | grep -qx "$resume_ep" && _resume_ok=1 || _resume_ok=0 ;;
+                    esac
+                    if [ "$_resume_ok" -eq 1 ]; then
+                        _cur_ep="$resume_ep"
+                    else
+                        warn "Episode $resume_ep not available; starting from the first episode."
+                        _cur_ep="$(printf '%s\n' "$_ep_list" | head -1 | cut -f1)"
+                    fi
                 else
                     printf "" > "$tmpfile3"
                     printf '%s\n' "$_ep_list" | while IFS='	' read -r _num _url _qual _size; do
@@ -1669,23 +1695,9 @@ cmd_search() {
           | sort_by(-.ns, -.ws, .tlen)
           | map(.it)
         ' "$tmpfile" > "${tmpfile}.rank" && mv "${tmpfile}.rank" "$tmpfile"
-        # drop low-confidence matches: a nonsense query should not resolve to a
-        # random popular title. Require at least one meaningful query word to
-        # appear in the title; numbered queries also require the number.
-        _has=$(jq -r --arg q "$_query" '
-          def toks: ascii_downcase | gsub("[^a-z0-9]+";" ") | gsub("^ +| +$";"") | split(" ") | map(select(length>0));
-          ($q|toks) as $qt |
-          ($qt|map(select(test("^[0-9]+$")|not))|map(select(length>1))) as $qwords |
-          ($qt|map(select(test("^[0-9]+$")))) as $qnums |
-          [ .[] | ((.title//"")|toks) as $tt |
-            ([ $qwords[] as $w | select($tt|index($w)) | 1 ] | length) as $ws |
-            ([ $qnums[]  as $n | select($tt|index($n)) | 1 ] | length) as $ns |
-            select(
-              if ($qnums|length) > 0 then ($ns == ($qnums|length) and $ws > 0)
-              elif ($qwords|length) > 0 then ($ws > 0)
-              else true end
-            ) ] | length
-        ' "$tmpfile")
+        # the ranking pass above already dropped low-confidence matches, so
+        # its length is the match count (nonsense queries resolve to nothing)
+        _has=$(jq 'length' "$tmpfile" 2>/dev/null)
         [ "${_has:-0}" -gt 0 ] || continue
         select_item
         _sel_rc=$?
@@ -1878,7 +1890,9 @@ anime_variants() {
 
 # extract m3u8 quality list ("RES>URL" lines, best first) for ep
 anidb_m3u8() {
-    _ep_id=$(printf "%s" "$anime_ep_maps" | sed -nE "s|^([0-9]+)\t${1}$|\1|p")
+    # $2 = which time this episode number appears (split-cour lists repeat
+    # numbers under different ids; picking by number alone matched every id)
+    _ep_id=$(printf "%s" "$anime_ep_maps" | awk -F '\t' -v n="$1" -v occ="${2:-1}" '$2 "" == n "" { c++; if (c == occ) { print $1; exit } }')
     _lang="sub"
     [ "$anime_mode" = "dub" ] && _lang="dub"
     _page="$(anidb_curl "${anime_servers_api%"%s"}${_ep_id}" | jq -r '.html // empty')"
@@ -1924,7 +1938,7 @@ anime_play_episode() {
     # occurrence picks the season folder: S1E01, then S2E01.
     _ep_no="$1"
     _ep_occ="${2:-1}"
-    _links="$(anidb_m3u8 "$_ep_no")" || { warn "No sources found for ep $_ep_no"; return 1; }
+    _links="$(anidb_m3u8 "$_ep_no" "$_ep_occ")" || { warn "No sources found for ep $_ep_no"; return 1; }
     [ -z "$_links" ] && { warn "No sources found for ep $_ep_no"; return 1; }
     _chosen="$(anime_pick_quality "$_links")"
     _video_link="$(printf "%s" "$_chosen" | cut -d ">" -f 2)"
@@ -1950,30 +1964,39 @@ anime_play_episode() {
 # play loop for anime.
 # Globals used: anime_ep_list, anime_title, _cur_ep, _range_end
 anime_play_loop() {
+    # Track the list ROW, not just the episode number: a split-cour list
+    # repeats numbers, so next/previous by number always found the first run.
+    _cur_row="${_cur_row:-}"
     while true; do
         if ! printf "%s\n" "$anime_ep_list" | grep -qx "$_cur_ep"; then
             warn "Episode $_cur_ep not available."
             break
         fi
-        anime_play_episode "$_cur_ep"
+        _ep_total=$(printf "%s\n" "$anime_ep_list" | wc -l | tr -d ' ')
+        _row_ep=""
+        case "$_cur_row" in ''|*[!0-9]*) _cur_row="" ;; *) _row_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "${_cur_row}p")" ;; esac
+        if [ -z "$_cur_row" ] || [ "$_row_ep" != "$_cur_ep" ]; then
+            _cur_row="$(printf "%s\n" "$anime_ep_list" | grep -n -m 1 "^${_cur_ep}$" | cut -d: -f1)"
+        fi
+        _cur_occ=$(printf "%s\n" "$anime_ep_list" | awk -v n="$_cur_ep" -v upto="$_cur_row" '$0 "" == n "" && NR <= upto { c++ } END { print c + 0 }')
+        anime_play_episode "$_cur_ep" "$_cur_occ"
         _rc=$?
         [ "$_rc" -ge 130 ] && exit "$_rc"
 
         # auto-advance in range mode
         if [ -n "$_range_end" ]; then
-            _last="$(printf "%s\n" "$anime_ep_list" | tail -1)"
-            if [ "$_cur_ep" = "$_range_end" ] || [ "$_cur_ep" = "$_last" ]; then
+            if { [ "$_range_end" != "last" ] && [ "$_cur_ep" = "$_range_end" ]; } || [ "$_cur_row" -ge "$_ep_total" ]; then
                 unset _range_end
             else
-                _cur_ep="$(printf "%s\n" "$anime_ep_list" | awk -v n="$_cur_ep" '$1==n{getline; print; exit}')"
+                _cur_row=$(( _cur_row + 1 ))
+                _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "${_cur_row}p")"
                 continue
             fi
         fi
 
         # control menu
-        _line="$(printf "%s\n" "$anime_ep_list" | grep -n "^$_cur_ep$" | cut -d: -f1)"
-        _is_first=0; [ "$_line" = "1" ] && _is_first=1
-        _is_last=0; [ "$_cur_ep" = "$(printf "%s\n" "$anime_ep_list" | tail -1)" ] && _is_last=1
+        _is_first=0; [ "$_cur_row" = "1" ] && _is_first=1
+        _is_last=0; [ "$_cur_row" -ge "$_ep_total" ] 2>/dev/null && _is_last=1
         printf "" > "$tmpfile3"
         printf "replay\n" >> "$tmpfile3"
         [ "$_is_first" = 0 ] && printf "previous\n" >> "$tmpfile3"
@@ -1983,16 +2006,19 @@ anime_play_loop() {
         [ -z "$_ctrl" ] && break
         case "$_ctrl" in
             next)
-                _next="$(printf "%s\n" "$anime_ep_list" | awk -v n="$_cur_ep" '$1==n{getline; print; exit}')"
-                [ -n "$_next" ] && [ "$_next" != "$_cur_ep" ] && _cur_ep="$_next"
+                [ "$_cur_row" -lt "$_ep_total" ] && _cur_row=$(( _cur_row + 1 ))
+                _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "${_cur_row}p")"
                 ;;
             previous)
-                _cur_ep="$(printf "%s\n" "$anime_ep_list" | awk -v n="$_cur_ep" '{if($1==n)print prev; prev=$1}')"
+                [ "$_cur_row" -gt 1 ] && _cur_row=$(( _cur_row - 1 ))
+                _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "${_cur_row}p")"
                 ;;
             replay)   ;;
             select)
                 _pick="$(printf "%s\n" "$anime_ep_list" | numbered_menu "Select episode: ")"
-                [ -n "$_pick" ] && _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "$(printf "%s" "$_pick" | awk '{print $1+0}')p")"
+                _sel_row=$(printf "%s" "$_pick" | awk '{print $1+0}')
+                case "$_sel_row" in ''|*[!0-9]*) ;; *) [ "$_sel_row" -ge 1 ] && [ "$_sel_row" -le "$_ep_total" ] && _cur_row="$_sel_row" ;; esac
+                _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "${_cur_row}p")"
                 ;;
             change_quality)
                 # pick_quality_menu falls back to the same default list on
@@ -2024,6 +2050,7 @@ anime_resume() {
         _cur_ep="$(printf "%s\n" "$anime_ep_list" | tail -1)"
     fi
     _range_end=""
+    _cur_row=""
     anime_play_loop
 }
 
@@ -2159,7 +2186,9 @@ cmd_anime() {
                 # the display line is "<row> <ep>"; map back through the list
                 # so non-contiguous numbering (0, 13, 14, ...) plays ep 14 when
                 # row 3 is picked, not row number 3 (issue #5)
-                _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "$(printf "%s" "$_pick" | awk '{print $1+0}')p")"
+                _pick_row=$(printf "%s" "$_pick" | awk '{print $1+0}')
+                _cur_ep="$(printf "%s\n" "$anime_ep_list" | sed -n "${_pick_row}p")"
+                _cur_row="$_pick_row"
             fi
             ;;
         -1 ) _cur_ep="$(printf "%s\n" "$anime_ep_list" | tail -1)" ;;
@@ -2245,6 +2274,10 @@ if is_series; then
             _ep_list="$(eps_by_request "$_ep_list" "$requested_eps")"
             _n=$(printf '%s\n' "$_ep_list" | grep -c . || true)
             _total=$(( _total + _n ))
+            # a whole-season archive season has no Episode rows: count it as one item
+            if [ -z "$_ep_list" ]; then
+                case "$_season_text" in "Season "*) _total=$(( _total + 1 )) ;; esac
+            fi
         fi
         _si=$(( _si + 1 ))
     done
@@ -2273,6 +2306,7 @@ if is_series; then
     # worker success markers, "season episode" per line; the history row after
     # the loop must name the last episode that landed, not the last submitted
     : > "$tmpfile5"
+    _slug="$(jq -r '.url_slug // ""' "$tmpfile2" 2>/dev/null)"
     while [ "$_si" -le "$_sc" ]; do
         _season_text=$(jq -r ".season_${_si} // empty" "$tmpfile2")
         _ep_list=""
@@ -2280,6 +2314,8 @@ if is_series; then
         # honor -e N / N-M / -1 inside -D (episode_loop parity); the
         # same narrowing fed the confirm count above
         _ep_list="$(eps_by_request "$_ep_list" "$requested_eps")"
+        _is_archive=0
+        case "$_season_text" in "Season "*) _is_archive=1 ;; esac
         if [ -n "$_ep_list" ]; then
             # read from a file (not a pipeline) so background jobs and
             # wait work in the current shell for parallel downloads
@@ -2349,6 +2385,14 @@ if is_series; then
                 fi
             done < "$tmpfile3"
             _dl_batch final
+        elif [ "$_is_archive" -eq 1 ] && _season_selected "$_si"; then
+            play_season_zip "$_title" "$_slug" "$_si"
+            _rc=$?
+            [ "$_rc" -ge 130 ] && exit "$_rc"
+            [ "$_rc" -ne 0 ] && _dl_failed=$(( _dl_failed + 1 ))
+            [ "$_rc" -eq 0 ] && printf '%s %s\n' "$_si" 0 >> "$tmpfile5"
+            _done=$(( _done + 1 ))
+            _dl_progress "$_done" "$_total"
         fi
         _si=$(( _si + 1 ))
     done
@@ -2622,7 +2666,6 @@ curl_exe="curl"
 # --max-time before the request fails (search, source walk, dead-link probe
 # all sit on it); the transfer budget (--max-time) still applies after connect
 curl_to="--connect-timeout 4"
-command -v curl >/dev/null 2>&1 || die "curl not found"
 
 # Player detection
 case "$(uname -s)" in
@@ -2686,6 +2729,13 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# curl is needed by every remaining mode except clear-history; -h/-V/-U and
+# --uninstall already exited during parsing, so they never reach this check
+case "$search_mode" in
+    clear_history) ;;
+    *) command -v curl >/dev/null 2>&1 || die "curl not found" ;;
+esac
+
 # -n must be a non-negative integer; jq/arithmetic misbehave on anything
 # else. Validated before the dep checks so a missing menu program can't
 # mask the real usage error (and empty = interactive selection).
@@ -2720,24 +2770,32 @@ case "$player_function" in
     *[[:space:]]*) die "Player must be a single program name or path: $player_function" ;;
 esac
 
-# Deps check
+# Deps check. Player and menu programs are checked only for modes that use
+# them: info-only runs with -n never open a menu or a player, download-all
+# never opens a player, and clear-history needs neither.
 dep_ch "sed"
 dep_ch "grep"
 dep_ch "jq"
-dep_ch "$menu_program"
-case "$player_function" in
-    "") die "No player found. Install mpv or vlc, or set VICINE_PLAYER." ;;
-    download) dep_ch_failover "yt-dlp,ffmpeg" >/dev/null || die "Need yt-dlp or ffmpeg for downloads" ;;
-    *mpv*) dep_ch mpv ;;
-    *iina*)
-        # only reachable with an installed IINA (Darwin default fails over to mpv) or -p iina
+if [ "$search_mode" != "clear_history" ]; then
+    if ! { [ "$info_only" -eq 1 ] && [ "$download_all_mode" -eq 0 ] && [ -n "$select_nth" ]; }; then
+        dep_ch "$menu_program"
+    fi
+    if [ "$info_only" -eq 0 ] && [ "$download_all_mode" -eq 0 ]; then
         case "$player_function" in
-            */*) [ -x "$player_function" ] || die "Player not found: $player_function" ;;
-            *) command -v "$player_function" >/dev/null 2>&1 || die "iina-cli not found in PATH. Install IINA or set VICINE_PLAYER to the iina-cli path." ;;
+            "") die "No player found. Install mpv or vlc, or set VICINE_PLAYER." ;;
+            download) dep_ch_failover "yt-dlp,ffmpeg" >/dev/null || die "Need yt-dlp or ffmpeg for downloads" ;;
+            *mpv*) dep_ch mpv ;;
+            *iina*)
+                # only reachable with an installed IINA (Darwin default fails over to mpv) or -p iina
+                case "$player_function" in
+                    */*) [ -x "$player_function" ] || die "Player not found: $player_function" ;;
+                    *) command -v "$player_function" >/dev/null 2>&1 || die "iina-cli not found in PATH. Install IINA or set VICINE_PLAYER to the iina-cli path." ;;
+                esac
+                ;;
+            *) dep_ch "$player_function" ;;
         esac
-        ;;
-    *) dep_ch "$player_function" ;;
-esac
+    fi
+fi
 
 # Default to search
 [ -z "$search_mode" ] && search_mode="search"

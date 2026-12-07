@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- The Scoop manifest depends on `pwsh` and downloads `vicine.ps1` from the
+  release tag. The pinned hash then matches the bytes the user gets.
+- Release automation stops on an empty tarball hash, pins the tagged PowerShell
+  script, and checks that `package.json` matches the release tag before npm
+  publish.
+- Release verification checks the PowerShell version and the Scoop URL.
+- Downloads use finite fragment retries and I/O stall timeouts, so a stalled
+  CDN cannot hold a download open until the user interrupts it.
+- A failed watch-history write now warns and returns an error instead of
+  claiming the position was saved.
+- The installer bounds its fetch and works as root on systems without `sudo`.
 
 ## [1.9.2] - 2026-11-30
 ### Added

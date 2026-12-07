@@ -46,4 +46,30 @@ Describe 'history' {
         Clear-VicineHistory -Path $path
         Test-Path $path | Should -BeFalse
     }
+
+    It 'breaks a stale history lock left by a dead pid' {
+        $path = Join-Path ([IO.Path]::GetTempPath()) ('vicine-history-' + [guid]::NewGuid())
+        Set-Content -Path "$path.lock" -Value '999999'
+        Save-VicineHistory -Path $path -Slug 'a1' -Title 'A' -Type 'movie' -Season 0 -Episode 0
+        @(Get-VicineHistory -Path $path).Count | Should -Be 1
+        Test-Path "$path.lock" | Should -BeFalse
+        Remove-Item $path -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'asks before clearing history from main' {
+        $path = Join-Path ([IO.Path]::GetTempPath()) ('vicine-history-' + [guid]::NewGuid())
+        Set-Content -Path $path -Value 'row'
+        $env:VICINE_HISTFILE = $path
+        try {
+            Mock Read-Host { 'n' }
+            Invoke-VicineMain @('-C') | Should -Be 0
+            Test-Path $path | Should -BeTrue
+            Mock Read-Host { 'y' }
+            Invoke-VicineMain @('-C') | Should -Be 0
+            Test-Path $path | Should -BeFalse
+        } finally {
+            Remove-Item Env:VICINE_HISTFILE -ErrorAction SilentlyContinue
+            Remove-Item $path -Force -ErrorAction SilentlyContinue
+        }
+    }
 }

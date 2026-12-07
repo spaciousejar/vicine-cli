@@ -16,6 +16,13 @@ is_termux() {
     return 1
 }
 
+# root containers have no sudo; do not make a missing sudo block the install
+if [ "$(id -u 2>/dev/null)" = 0 ]; then
+    priv() { "$@"; }
+else
+    priv() { sudo "$@"; }
+fi
+
 install_deps() {
     if is_termux; then
         # mpv is only in the x11 repo; nothing here needs root
@@ -31,13 +38,13 @@ install_deps() {
             ;;
         Linux*)
             if command -v apt-get >/dev/null 2>&1; then
-                sudo apt-get update -y && sudo apt-get install -y $deps
+                priv apt-get update -y && priv apt-get install -y $deps
             elif command -v pacman >/dev/null 2>&1; then
-                sudo pacman -S --noconfirm $deps
+                priv pacman -S --noconfirm $deps
             elif command -v dnf >/dev/null 2>&1; then
-                sudo dnf install -y $deps
+                priv dnf install -y $deps
             elif command -v apk >/dev/null 2>&1; then
-                sudo apk add $deps
+                priv apk add $deps
             else
                 echo "No supported package manager (apt/pacman/dnf/apk). Install manually: $deps" >&2
                 return 1
@@ -81,10 +88,10 @@ url="https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/vicine"
 command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
 
 mkdir -p "$target"
-tmpfile="$(mktemp "${TMPDIR:-/tmp}/vicine-install.XXXXXX")"
+tmpfile="$(mktemp "${TMPDIR:-/tmp}/vicine-install.XXXXXX")" || { echo "cannot create temporary file" >&2; exit 1; }
 trap 'rm -f "$tmpfile"' EXIT
 
-curl -fsSL "$url" -o "$tmpfile" || { echo "failed to download script" >&2; exit 1; }
+curl -fsSL --connect-timeout 4 --max-time 30 "$url" -o "$tmpfile" || { echo "failed to download script" >&2; exit 1; }
 [ -s "$tmpfile" ] || { echo "downloaded script is empty — aborting" >&2; exit 1; }
 sh -n "$tmpfile" || { echo "downloaded script failed syntax check" >&2; exit 1; }
 

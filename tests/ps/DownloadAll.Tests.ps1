@@ -36,6 +36,35 @@ Describe 'download all' {
         $global:Downloads[0].Subdirectory | Should -Be 'Show/season-1'
     }
 
+    It 'downloads a whole-season archive group as one file' {
+        $global:ArchiveDownloads = @()
+        Mock Get-VicineHicineGroupEpisodes { throw 'archive group has no episode list' }
+        Mock Resolve-VicineHicineToken {
+            param($Token, $Episode)
+            $Token | Should -Be 'zip1'
+            $Episode | Should -Be '-'
+            New-VicineResult 0 'https://cdn.example/season.zip'
+        }
+        Mock Invoke-VicineDownload {
+            param($Url, $Name, $Directory, $Referer, $Subdirectory)
+            $global:ArchiveDownloads += [pscustomobject]@{ Url = $Url; Name = $Name; Subdirectory = $Subdirectory }
+            return 0
+        }
+
+        $item = [pscustomobject]@{
+            Title = 'Show'
+            Type  = 'series'
+            Slug  = 'show-1'
+            groups = @([pscustomobject]@{ k = $null; season = 1; quality = '720p'; size = '7G'; zip = @([pscustomobject]@{ k = 'zip1' }) })
+        }
+
+        $result = Invoke-VicineDownloadAll -Item $item -Directory ([IO.Path]::GetTempPath())
+        $result.Code | Should -Be 0
+        $result.Data.Downloads | Should -Be 1
+        $global:ArchiveDownloads[0].Name | Should -Be 'S1E00'
+        $global:ArchiveDownloads[0].Subdirectory | Should -Be 'Show/season-1'
+    }
+
     It 'honors a through-latest episode range' {
         $global:Downloads = @()
         Mock Get-VicineHicineGroupEpisodes {

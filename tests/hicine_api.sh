@@ -63,6 +63,8 @@ curl() {
             printf '{"options":[{"kind":"direct","k":"o%s"}]}' "$_hk" > "$_out" ;;
         */hapi/go?k=dead*)
             printf 'go:dead\n' >> "$LOG"; : > "$_out"; return 1 ;;
+        */hapi/go?k=oevil*)
+            printf '{"url":"--config=/tmp/pwn"}' > "$_out" ;;
         */hapi/go?k=*)
             _ok="${_url##*k=}"; _ok="${_ok%%&*}"
             printf 'go:%s\n' "$_ok" >> "$LOG"
@@ -153,4 +155,9 @@ grep -qF 'runs at play/download time, not here' "$_hacking" \
 grep -qF 'make no token requests' "$_hacking" \
     || _fail "hacking.md no longer states -i and menus skip token requests"
 
-echo "PASS (20 checks)"
+# 9. a non-http URL from /hapi/go must never reach the curl probes
+_reset
+_u="$(hicine_host_url evil)"
+[ -z "$_u" ] || _fail "non-http go url passed through: $_u"
+
+echo "PASS (21 checks)"

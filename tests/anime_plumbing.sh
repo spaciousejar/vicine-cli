@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2034  # `quality` is read by the sourced anime_pick_quality
+# shellcheck disable=SC2034  # `quality` and the anime_* globals are read by sourced functions
 # Self-check for the anime provider plumbing the other suites never touched
 # (issue #53): the endpoint templates, the zoko_xor decoder and the quality
 # picker. zoko_xor and anime_pick_quality are pure; the templates are checked
@@ -11,7 +11,7 @@
 SRC="$(dirname "$0")/../vicine"
 load_vicine
 
-need zoko_xor anime_pick_quality
+need zoko_xor anime_pick_quality anidb_m3u8
 
 # Endpoints are assembled as ${tmpl%"%s"}$value, so each template must end in
 # exactly one literal %s. A second %s (or a stray %) would silently shift the
@@ -74,6 +74,22 @@ quality=720p
 quality=480p
 [ "$(anime_pick_quality "$LINKS")" = "1080p>https://a/1080.m3u8" ] || _fail "unmatched quality -> first line"
 
+# anidb_m3u8 must pick the ID for the requested occurrence, not every ID
+# with that number (both IDs in one URL resolved nothing)
+anime_ep_maps=$(printf '111\t1\n112\t2\n211\t1\n212\t2')
+anime_servers_api='https://anime.test/servers?episodeId=%s'
+LOG=$(mktemp "${TMPDIR:-/tmp}/vicine-anime-occ.XXXXXX")
+trap 'rm -f "$LOG"' EXIT
+anidb_curl() {
+    for _a in "$@"; do
+        case "$_a" in *episodeId=*) printf '%s\n' "$_a" >> "$LOG" ;; esac
+    done
+    printf '{"html":""}'
+}
+anidb_m3u8 1 2 >/dev/null 2>&1 || true
+grep -q 'episodeId=211$' "$LOG" || _fail "occurrence 2 did not pick the second id: $(cat "$LOG")"
+! grep -q '111' "$LOG" || _fail "occurrence 2URL still carries the first id: $(cat "$LOG")"
+
 # -A -D saves to <title>/season-N/SNE##. A split-cour anime lists 1..N twice
 # under different internal ids (anidb_episodes dedups the whole row, not the
 # number), so the second run of each number is a DIFFERENT episode: with a
@@ -87,4 +103,4 @@ grep -qF 'anime_play_episode "$_ep" "$_occ"' "$SRC" \
 grep -qF 'season-${_ep_occ}/S${_ep_occ}E${_epnum}' "$SRC" \
     || _fail "anime -D still writes a fixed season-1 folder"
 
-echo "PASS (22 checks)"
+echo "PASS (24 checks)"

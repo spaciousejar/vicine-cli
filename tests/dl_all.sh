@@ -94,4 +94,13 @@ out="$(run 2)"
 [ "$out" = "0|1 1 1 2|the-show	The Show	series	1	2|" ] \
     || _fail "clean parallel run: got [$out]"
 
-echo "PASS (5 checks)"
+# 6. archive-only season: no Episode rows, but -D must download the archive
+#    (counted as one item) instead of reporting success with 0 episodes.
+parse_episodes() { :; }
+play_season_zip() { return 0; }
+printf '%s' '{"title":"Zip Show","url_slug":"zip-show","contentType":"series","season_1":"Season 1 : https://x/s.zip,700MB,720p","season_zip":"Season 1 : https://x/s.zip,700MB,720p"}' > "$tmpfile2"
+out="$(run 1)"
+[ "$out" = "$(printf '0|1 0|zip-show\tZip Show\tseries\t1\t0|')" ] \
+    || _fail "archive-only -D: got [$out]"
+
+echo "PASS (6 checks)"

@@ -113,7 +113,7 @@ nix profile install github:spaciousejar/vicine-cli
 ### Scoop (Windows)
 
 vicine runs natively in PowerShell 7.7.0 or newer. The Scoop manifest installs
-`powershell` and `yt-dlp`, then creates a `vicine.cmd` shim that calls `pwsh`.
+`pwsh` and `yt-dlp`, then creates a `vicine.cmd` shim that calls `pwsh`.
 Git Bash and WSL are not needed.
 
 ```sh
@@ -129,9 +129,9 @@ On Windows, watch history is at `%LOCALAPPDATA%\vicine\history`. Set
 `VICINE_HISTFILE` to use another path. Downloads default to
 `%USERPROFILE%\Movies`. Set `VICINE_DOWNLOAD_DIR` to change that path.
 
-The manifest downloads the raw `vicine.ps1` file from `master` and pins its
-SHA-256 hash. When you cut a release, update the manifest `version`, `url`, and
-`hash` together. Do not reuse the hash from an older tag.
+The manifest downloads the tagged `vicine.ps1` file and pins its SHA-256 hash.
+The release automation updates the manifest `version`, `url`, and `hash`
+together. Do not reuse the hash from an older tag.
 
 ### Termux (Android)
 
@@ -245,7 +245,7 @@ suite on Windows with PowerShell 7.7.0 on every push and PR.
 ## Dependencies
 
 On Windows, vicine needs PowerShell 7.7.0 or newer. The Scoop install adds
-`powershell` and `yt-dlp`. `fzf`, `rofi`, and `dmenu` are optional. Without a
+`pwsh` and `yt-dlp`. `fzf`, `rofi`, and `dmenu` are optional. Without a
 menu program, vicine shows a numbered list. Install `mpv` or VLC for playback.
 The PowerShell port downloads episodes in order. `VICINE_DL_JOBS` applies to
 the POSIX script only.

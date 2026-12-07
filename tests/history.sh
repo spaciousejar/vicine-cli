@@ -81,5 +81,18 @@ update_history "after-stale-empty" "Stale" movie 0 0
     || _fail "a pid-less stale lock blocked update_history"
 [ -d "$histfile.lock" ] && _fail "update_history left the empty lock behind"
 
+# a failed mv must not report success or discard the stage file: the caller
+# would announce a saved position while the row was lost
+(
+    mv() { return 1; }
+    update_history "mv-fail" "Fail" movie 0 0 > "$tmp/mv.out" 2>&1
+    printf '%s\n%s\n' "$?" "${_hist_stage:-}" > "$tmp/mv.result"
+)
+[ "$(sed -n '1p' "$tmp/mv.result")" = 1 ] || _fail "failed history mv returned success"
+grep -qi 'could not update watch history' "$tmp/mv.out" || _fail "failed history mv gave no warning"
+_stage="$(sed -n '2p' "$tmp/mv.result")"
+[ -n "$_stage" ] && [ -e "$_stage" ] || _fail "failed history mv lost its stage file"
+rm -f "$_stage"
+
 rm -rf "$tmp"
-echo "PASS (14 checks)"
+echo "PASS (17 checks)"

@@ -11,7 +11,7 @@
 
 SCRIPT="$(dirname "$0")/../vicine"
 load_vicine
-need check_stream_url dl_find sanitize
+need check_stream_url dl_find sanitize _stage_ok
 
 # minimal stand-ins for the script's globals the guards touch
 die() { echo "  $1"; return 1; }
@@ -79,5 +79,10 @@ _D="${TMPDIR:-/tmp}/VICINE.selfcheck.dl"; rm -rf "$_D"; mkdir -p "$_D"
 mkdir -p "$_D/[2020] Weird"
 [ -z "$(dl_find "$_D/[2020] Weird/S1E01")" ] || _fail "dl_find glob-expanded a bracket title"
 
+# --- _stage_ok: a lowercase doctype error page is not media ------------------
+printf '<!doctype html>404' > "$_D/S1E03.mp4"
+_stage_ok "$_D/S1E03.mp4" && _fail "lowercase doctype error page accepted as media"
+[ ! -e "$_D/S1E03.mp4" ] || _fail "rejected error page was kept on disk"
+
 rm -rf "$_D"
-echo "PASS (17 checks)"
+echo "PASS (19 checks)"

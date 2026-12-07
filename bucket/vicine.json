@@ -4,11 +4,11 @@
     "homepage": "https://github.com/spaciousejar/vicine-cli",
     "license": "GPL-3.0",
     "depends": [
-        "powershell",
+        "pwsh",
         "yt-dlp"
     ],
-    "url": "https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/vicine.ps1",
-    "hash": "eda80bbd0f5e8d5c813e1f17d06806926e3b24dc45b5b271018f93269e62ea22",
+    "url": "https://raw.githubusercontent.com/spaciousejar/vicine-cli/refs/tags/v1.9.2/vicine.ps1",
+    "hash": "785799f711fdfb3c713c09886156151dc29a094b372c38768b3e7fa1fcfca9ca",
     "installer": {
         "script": "$cmd = '@echo off' + [Environment]::NewLine + 'pwsh -NoProfile -ExecutionPolicy Bypass -File \"' + $dir + '\\vicine.ps1\" %*'; Set-Content -Path \"$dir\\vicine.cmd\" -Value $cmd -Encoding Ascii"
     },

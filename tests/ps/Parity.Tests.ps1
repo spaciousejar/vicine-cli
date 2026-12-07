@@ -194,6 +194,7 @@ Describe 'windows parity' {
             $global:VicineQualifiedUrls += $Url
             0
         }
+        Mock Save-VicineHistory { param($Path, $Slug, $Title, $Type, $Season, $Episode) }
         Invoke-VicineSelectedItem -Item $item -Config $cfg | Should -Be 0
         Should -Invoke Get-VicineHicineGroupEpisodes -ParameterFilter { $Token -eq 's2-480' }
         ($global:VicineQualifiedTokens -join ',') | Should -Be 'hapi:s2-480:3,hapi:s2-480:4'

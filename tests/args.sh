@@ -27,4 +27,24 @@ check "-n abc"        "--select-nth must be a non-negative integer"
 # validation that fires on normal use)
 $VICINE -h >/dev/null 2>&1 || _fail "'vicine -h' should exit 0"
 
-echo "PASS (7 checks)"
+# -V/-h and info mode must not die on missing network/player tools: build a
+# PATH with core utilities but no curl, mpv, vlc, or fzf
+_tmp="$(mktemp -d "${TMPDIR:-/tmp}/vicine-args.XXXXXX")"
+trap 'rm -rf "$_tmp"' EXIT
+_fake="$_tmp/bin"; mkdir -p "$_fake" "$_tmp/home"
+for _c in awk base64 basename bash cat chmod cksum cut dash date dirname grep head jq mkdir mktemp mv od rm sed sh sleep sort tail tr uname wc; do
+    _src=$(command -v "$_c" 2>/dev/null || true)
+    [ -n "$_src" ] && ln -s "$_src" "$_fake/$_c"
+done
+PATH="$_fake" HOME="$_tmp/home" $VICINE -V >/dev/null 2>&1 \
+    || _fail "'vicine -V' died without curl in PATH"
+
+printf '#!/bin/sh\nexit 22\n' > "$_fake/curl"; chmod 755 "$_fake/curl"
+_out=$(PATH="$_fake" HOME="$_tmp/home" $VICINE -i -n 0 batman 2>&1)
+printf '%s\n' "$_out" | grep -qF "Search failed" \
+    || _fail "'vicine -i -n 0' should reach the search (fake curl fails), got: $_out"
+case "$_out" in
+    *"No player found"*) _fail "'vicine -i -n 0' blocked on a missing player: $_out" ;;
+esac
+
+echo "PASS (10 checks)"

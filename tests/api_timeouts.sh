@@ -37,4 +37,26 @@ for _line in $(grep -n 'curl -\|\$curl_exe -' "$SCRIPT" | cut -d: -f1); do
     esac
 done
 
-echo "PASS (5 checks)"
+# 5. downloads are bounded too: infinite fragment retries or an unbounded
+#    ffmpeg/curl fallback can hold a download open until the user kills it
+grep -q -- '--fragment-retries 5 --socket-timeout 30' "$SCRIPT" \
+    || _fail "yt-dlp has no finite retry/socket timeout; a stalled CDN can hang -d/-D forever"
+! grep -q -- '--fragment-retries infinite' "$SCRIPT" \
+    || _fail "yt-dlp still retries fragments with no limit"
+grep -q -- '-rw_timeout 60000000' "$SCRIPT" \
+    || _fail "ffmpeg fallback has no I/O stall timeout"
+grep -q -- '--speed-time 60 --speed-limit 1024' "$SCRIPT" \
+    || _fail "curl fallback has no stall detector"
+
+# 6. the PowerShell port carries the same download limits
+PSCRIPT="$(dirname "$0")/../vicine.ps1"
+grep -q "'--fragment-retries', '5', '--socket-timeout', '30'" "$PSCRIPT" \
+    || _fail "PowerShell yt-dlp has no finite retry/socket timeout"
+! grep -q "'--fragment-retries', 'infinite'" "$PSCRIPT" \
+    || _fail "PowerShell yt-dlp still retries fragments with no limit"
+grep -q "'--speed-time', '60', '--speed-limit', '1024'" "$PSCRIPT" \
+    || _fail "PowerShell curl fallback has no stall detector"
+! grep -q "'--max-time', '120'" "$PSCRIPT" \
+    || _fail "PowerShell curl fallback still caps a steady download at 120s"
+
+echo "PASS (13 checks)"

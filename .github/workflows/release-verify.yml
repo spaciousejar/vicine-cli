@@ -34,7 +34,7 @@ jobs:
           echo "latest tag: v$ver"
 
           sha="$(curl -fsSL "https://github.com/spaciousejar/vicine-cli/archive/refs/tags/v${ver}.tar.gz" | sha256sum | cut -d' ' -f1)"
-          script_sha="$(sha256sum vicine.ps1 | cut -d' ' -f1)"
+          script_sha="$(git show "v${ver}:vicine.ps1" | sha256sum | cut -d' ' -f1)"
 
           fail=0
           check() { # file, needle, human label
@@ -46,8 +46,10 @@ jobs:
           # the script and the npm package are bumped by hand: if they drift,
           # npm ships one version while -V and self-update compare another
           check vicine              "version_number=\"$ver\""   "script version"
+          check vicine.ps1          "\$script:Version = '$ver'" "ps version"
           check package.json        "\"version\": \"$ver\""     "npm version"
           check bucket/vicine.json  "\"version\": \"$ver\""    "scoop version"
+          check bucket/vicine.json  "refs/tags/v${ver}/vicine.ps1" "scoop url"
           check bucket/vicine.json  "\"hash\": \"$script_sha\"" "scoop hash"
           check flake.nix           "version = \"$ver\""        "flake version"
           check flake.nix           "sha256 = \"$sha\""         "flake sha"

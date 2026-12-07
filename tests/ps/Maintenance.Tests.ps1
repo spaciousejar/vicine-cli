@@ -54,9 +54,10 @@ Describe 'maintenance' {
         Test-VicineNtfsName '///' | Should -Match '^vicine_[0-9a-f]{8}$'
     }
 
-    It 'adds PowerShell to the Scoop manifest' {
+    It 'adds PowerShell 7 to the Scoop manifest' {
         $manifest = Get-VicineManifest
-        $manifest.depends | Should -Contain 'powershell'
+        $manifest.depends | Should -Contain 'pwsh'
+        $manifest.depends | Should -Not -Contain 'powershell'
         $manifest.bin | Should -Contain 'vicine.cmd'
     }
 
@@ -68,7 +69,7 @@ Describe 'maintenance' {
     }
 
     It 'downloads the raw PowerShell script over HTTPS' {
-        (Get-VicineManifest).url | Should -Match '^https://raw\.githubusercontent\.com/spaciousejar/vicine-cli/[^?#]+/vicine\.ps1$'
+        (Get-VicineManifest).url | Should -Match '^https://raw\.githubusercontent\.com/spaciousejar/vicine-cli/refs/tags/v[0-9.]+/vicine\.ps1$'
     }
 
     It 'keeps no executable artifact and no POSIX dependencies' {

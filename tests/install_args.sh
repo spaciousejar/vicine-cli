@@ -28,4 +28,11 @@ rc="$(run relative/dir)"
 grep -q 'usage:' "$tmp/out" || _fail "relative path printed no usage: $(cat "$tmp/out")"
 [ -e "$tmp/relative" ] && _fail "relative path created a directory"
 
-echo "PASS (5 checks)"
+grep -qF -- '--connect-timeout 4 --max-time 30' "$SRC" \
+    || _fail "installer fetch has no timeout; a stalled CDN holds the one-liner open"
+grep -qF -- 'priv() { "$@"; }' "$SRC" \
+    || _fail "root installs still force sudo; a root container without sudo cannot install"
+grep -qF -- 'cannot create temporary file' "$SRC" \
+    || _fail "mktemp failure is unchecked; curl would write to an empty path"
+
+echo "PASS (8 checks)"

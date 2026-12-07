@@ -22,13 +22,19 @@ jobs:
           node-version: 20
           registry-url: https://registry.npmjs.org
 
-      - name: Verify package name
+      - name: Verify package name and tag
         run: |
           name="$(node -p "require('./package.json').name")"
           test "$name" = "vicine" || {
             echo "::error::package.json name must be 'vicine' for the npmjs publish; got: $name"
             exit 1
           }
+          case "$GITHUB_REF_NAME" in
+            v*) test "$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME#v}" || {
+              echo "::error::package.json version != tag $GITHUB_REF_NAME"
+              exit 1
+            } ;;
+          esac
 
       - name: Publish to npmjs
         run: npm publish --access public
