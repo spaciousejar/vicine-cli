@@ -1,5 +1,5 @@
 {
-    "version": "1.9.2",
+    "version": "1.9.3",
     "description": "Search, stream, and download movies, series and anime from the terminal",
     "homepage": "https://github.com/spaciousejar/vicine-cli",
     "license": "GPL-3.0",
@@ -8,7 +8,7 @@
         "yt-dlp"
     ],
     "url": "https://raw.githubusercontent.com/spaciousejar/vicine-cli/refs/tags/v1.9.2/vicine.ps1",
-    "hash": "785799f711fdfb3c713c09886156151dc29a094b372c38768b3e7fa1fcfca9ca",
+    "hash": "fc343b958e5470a16edb8b79f2d5d94bb6740bf1f0de968e5b2f4dae0ad279aa",
     "installer": {
         "script": "$cmd = '@echo off' + [Environment]::NewLine + 'pwsh -NoProfile -ExecutionPolicy Bypass -File \"' + $dir + '\\vicine.ps1\" %*'; Set-Content -Path \"$dir\\vicine.cmd\" -Value $cmd -Encoding Ascii"
     },

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [1.9.3] - 2026-12-07
 ### Fixed
 
 - The Scoop manifest depends on `pwsh` and downloads `vicine.ps1` from the
@@ -19,6 +21,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed watch-history write now warns and returns an error instead of
   claiming the position was saved.
 - The installer bounds its fetch and works as root on systems without `sudo`.
+- Windows playback works again: the player name, `-d` for anime and series,
+  waiting between episodes in a play range, and watch history saved on play.
+  Windows search uses the live hicine fields and drops low-confidence
+  matches like POSIX.
+- `vicine -C` on Windows now asks for confirmation before deleting watch
+  history, matching POSIX.
+- POSIX guards stream URLs from the hicine token chain as HTTP(S) before
+  curl probes them, and error pages starting with `<!doctype` are no longer
+  saved as downloaded media.
+- Split-cour anime resolves the stream for the right run of a repeated
+  episode number, `-D` downloads whole-season archive seasons instead of
+  reporting 0 episodes, and resume warns and picks an available episode when
+  the saved one is gone.
+- `-h`, `-V`, and non-interactive info runs no longer fail on missing curl,
+  player, or menu programs they do not use.
 
 ## [1.9.2] - 2026-11-30
 ### Added

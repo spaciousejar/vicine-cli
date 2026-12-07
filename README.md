@@ -248,7 +248,8 @@ On Windows, vicine needs PowerShell 7.7.0 or newer. The Scoop install adds
 `pwsh` and `yt-dlp`. `fzf`, `rofi`, and `dmenu` are optional. Without a
 menu program, vicine shows a numbered list. Install `mpv` or VLC for playback.
 The PowerShell port downloads episodes in order. `VICINE_DL_JOBS` applies to
-the POSIX script only.
+the POSIX script only. On Windows, playing an episode range waits for each
+episode to finish before the next one starts.
 
 The POSIX script needs these tools:
 
@@ -300,11 +301,18 @@ parallel batches. POSIX then suppresses per-job bars and shows a `[####------]
 done/total` tally instead. The PowerShell port downloads in order and ignores
 `VICINE_DL_JOBS`. Movies keep the flat layout. An anime split into two
 cours lists its episode numbers twice, so the second run goes to
-`season-2/` rather than overwriting the first. A `-d`/`-D` run exits 1 if any
-episode download fails. A play session exits 0 unless you set
+`season-2/` rather than overwriting the first, and playback and downloads use
+the matching run, not the first run with that number. A season delivered as
+one archive file downloads as one file in its season folder. A `-d`/`-D` run
+exits 1 if any episode download fails. A play session exits 0 unless you set
 `--exit-after-play`. That flag returns the player exit code. On Termux after
 `termux-setup-storage`, the default is
 `~/storage/downloads/Vicine` so the files land in shared storage.
+
+Played and downloaded titles are recorded in watch history on POSIX and
+Windows, so `-c` resumes them. `-C` asks for confirmation before it deletes
+the history. If the saved episode is no longer available, vicine warns and
+starts from an available episode.
 
 The hicine API has no anime field. Only `-b anime` marks items as anime, so
 only that path retries missing episodes through hianime during `-D`. For a
@@ -324,7 +332,7 @@ title found with a normal search, use `-A` or `-b anime` to get that retry.
 | `-q`, `--quality` | Select quality (`best`, `480p`, `720p`, `1080p`, `2160p`; `4K` accepted as an alias) |
 | `-e`, `--episode` | Play episode `N`, range `N-M`, or `-1` (latest); ranges also drive `-d` and `-D` downloads |
 | `-c`, `--continue` | Continue from watch history |
-| `-C`, `--clear-history` | Clear watch history |
+| `-C`, `--clear-history` | Clear watch history (asks for confirmation first) |
 | `-n`, `--select-nth` | Select result by index N (non-interactive) |
 | `-U`, `--update` | Self-update from GitHub (upgrade-only, refuses downgrades) |
 | `--uninstall` | Remove the script from disk (history is kept) |

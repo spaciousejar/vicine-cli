@@ -67,7 +67,9 @@ arrives as one archive (`.season_zip`) and returns 0/1 for "handled" /
    with missing episodes are gap-filled through hianime into the same
    `$_safe` folder. Only `-b anime` sets that marker: `/hapi/search` rows have
    no anime field (`api.md` records the shape), so a search-found title gets
-   no gap-fill. Use `-A` or `-b anime` for those titles.
+   no gap-fill. Use `-A` or `-b anime` for those titles. A season with no
+   `Episode` rows but a `season_zip` line counts as one archive item and
+   downloads through `play_season_zip` (POSIX) or the zip token (Windows).
 
 ## Anime flow (hianime)
 
@@ -96,7 +98,11 @@ arrives as one archive (`.season_zip`) and returns 0/1 for "handled" /
    `anime_play_episode`, which picks `season-N/SNE##` from it. Without that
    the second cour landed on the first one's file, `dl_find` reported
    "Already exists", and half the series was silently skipped
-   (`tests/anime_plumbing.sh`).
+   (`tests/anime_plumbing.sh`). The occurrence also picks the stream:
+   `anidb_m3u8` takes it as its second argument and selects that run's
+   server id (picking by number alone put both ids in one URL), and
+   `anime_play_loop` tracks the list row so next/previous stay in the
+   same run.
 
 
 ## Debugging
@@ -157,7 +163,10 @@ arrives as one archive (`.season_zip`) and returns 0/1 for "handled" /
   numbered list and reads the choice with `Read-Host`.
 - The PowerShell port keeps results in objects instead of the POSIX temp
   files. It downloads episodes in order. `VICINE_DL_JOBS` applies to the POSIX
-  script only.
+  script only. Search applies the same confidence filter as POSIX, token
+  resolution walks every `/hapi/dl` option (direct first) across hosts, play
+  saves a history row, `-C` asks first, and a multi-episode play waits for
+  each player to finish before starting the next.
 - Quality is normalized lowercase and `4k` → `2160p` before any matching.
 - Download chain: yt-dlp → ffmpeg → curl, staged through `.part` with an
   atomic rename; every URL is probed first with a 1-byte range request —

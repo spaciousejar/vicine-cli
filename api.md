@@ -114,7 +114,7 @@ Download option list for one host token.
 
 **Auth.** A header deny check applies. See section 5.
 
-**Response 200.** JSON options. Observed option names: `ten`, `fsl`, `server1`, and `pixel`. Each option carries a `k` token used by `/hapi/go`.
+**Response 200.** JSON with an `options` array. Each option has `id`, `name`, `kind` (`direct` for direct links), and a `k` token used by `/hapi/go`. Earlier observations saw named fields (`ten`, `fsl`, `server1`, `pixel`); a direct re-check returned the `options` array shape above, and vicine follows that shape (direct options first).
 
 **Response 403.** `{"error":"forbidden"}` when the deny check fails.
 
