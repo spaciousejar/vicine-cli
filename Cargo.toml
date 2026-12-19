@@ -1,0 +1,21 @@
+[package]
+name = "vicine"
+version = "2.0.0"
+edition = "2021"
+description = "free, open-source terminal tool to search, stream and download movies, series and anime"
+license = "GPL-3.0"
+repository = "https://github.com/spaciousejar/vicine-cli"
+
+[[bin]]
+name = "vicine"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+regex = "1"
+base64 = "0.22"
+libc = "0.2"
+
+[profile.release]
+strip = true
+lto = true

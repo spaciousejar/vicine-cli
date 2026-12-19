@@ -1,0 +1,21 @@
+pkgbase = vicine
+	pkgdesc = Search, stream, and download movies, series and anime from the terminal
+	pkgver = 2.0.0
+	pkgrel = 1
+	url = https://github.com/spaciousejar/vicine-cli
+	arch = x86_64
+	arch = aarch64
+	license = GPL-3.0-or-later
+	makedepends = cargo
+	depends = curl
+	depends = fzf
+	depends = mpv
+	optdepends = yt-dlp: downloads
+	optdepends = ffmpeg: fallback downloader when yt-dlp is absent
+	optdepends = vlc: alternative player
+	optdepends = rofi: alternative selection menu
+	optdepends = dmenu: alternative selection menu
+	source = https://github.com/spaciousejar/vicine-cli/archive/v2.0.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = vicine

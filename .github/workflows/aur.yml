@@ -17,19 +17,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Derive pkgver from the release tag (v1.4.2 → 1.4.2); updpkgsums
+      # Never publish a tag that does not pass the tests.
+      - run: cargo test --locked
+
+      # Derive pkgver from the release tag (v1.10.0 -> 1.10.0); updpkgsums
       # recomputes sha256sums inside the action for the new tarball.
       - name: Resolve version
         run: |
           ver="${GITHUB_REF_NAME#v}"
           [ "$ver" = "$GITHUB_REF_NAME" ] && ver="$(git describe --tags --abbrev=0 | sed 's/^v//')"
           case "$ver" in *[!0-9.]*) echo "bad version: $ver" >&2; exit 1 ;; esac
+          cargo_ver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          [ "$cargo_ver" = "$ver" ] || { echo "tag $ver does not match Cargo.toml $cargo_ver" >&2; exit 1; }
           echo "ver=$ver" >> "$GITHUB_ENV"
 
       - name: Bump pkgver from the release tag
         run: |
-          cp aur/PKGBUILD ./PKGBUILD
-          sed -i "s/^pkgver=.*/pkgver=${ver}/" ./PKGBUILD
+          cp aur/vicine/PKGBUILD ./PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${ver}/; s/^pkgrel=.*/pkgrel=1/" ./PKGBUILD
 
       - name: Publish AUR package
         uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0

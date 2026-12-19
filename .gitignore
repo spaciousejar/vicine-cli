@@ -1,12 +1,21 @@
+# Rust build output
+/target/
+
 # yt-dlp / curl download artifacts
 *.part
 *.ytdl
 *.temp
 
-# session cookie jars (zxc/vidstuck) — holds cf_clearance, never commit
+# session cookie jars (zxc/vidstuck) - holds cf_clearance, never commit
 .zxc
 *.zxc
 
 # local tool state
 .freebuff/
 .playwright-mcp/
+mpv-shot*.jpg
+
+# makepkg artifacts (the PKGBUILDs live under aur/)
+aur/*/src/
+aur/*/pkg/
+aur/*/*.pkg.tar.*

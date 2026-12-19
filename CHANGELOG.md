@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-19
+### Added
+
+- AUR packaging (`vicine` and `vicine-git`) and a tag-driven AUR publish
+  workflow.
+
+### Changed
+
+- The repository is now the Rust implementation only. The POSIX `sh` script,
+  the PowerShell port, the .NET launcher and their packaging and tests are
+  removed.
+
+### Fixed
+
+- Search keeps titles made only of numbers ("1917"): a numbered query with no
+  word tokens no longer filters every row out.
+- Download exit codes reach the shell on every path: the anime play loop and
+  `-c` return their last episode's code instead of 0.
+- Parallel `-D` batches stop on a worker exit code >= 130, like the serial
+  paths.
+- Watch history uses a `flock` lock: no pid reuse, no stale lock to break, no
+  race between waiters, and a failed lock now reports instead of claiming the
+  row was saved.
+- A bad `VICINE_CURL` value gives a clear error instead of a panic.
+- The 32-byte stream sniff reads at most 64 bytes, so a server that ignores
+  Range cannot load a whole movie into memory.
+- Detached players ignore SIGHUP again (nohup semantics): closing the terminal
+  no longer kills mpv.
+- The player check validates the exact program (a full path works off PATH),
+  and a failed spawn reports 127 instead of pretending playback started.
+- Two vicine runs can no longer download the same episode at once: a
+  per-episode `flock` serializes them, and the second run skips the finished
+  file.
+- Cancelling (`ESC`) the `-D` quality or season menu cancels the run instead of
+  downloading everything.
+- `-i -c` shows anime history entries instead of playing them, and
+  `play_season_zip` returns the player's code and records history only on
+  success.
+- The update message names the real crate path (`cargo install --path .`).
+- New tests: the ZokoAnime decoder against a known plaintext, the download
+  path guard against `..`, numeric-only ranking, a lock exclusion test, the
+  media sniff, menu cancel versus empty pick, a failed episode resolution and
+  the mpv argument list.
+- CI runs `cargo fmt --check` and `cargo clippy -D warnings`, and a macOS job.
+- A `-D` episode that cannot be resolved now counts as failed, so a bulk run
+  with missing episodes exits non-zero.
+- `-d` on anime stops after the download (or range), like the hicine path.
+- Season lists are read from the seasons the provider reports, not from
+  `1..max`, so a broken season number cannot hang the tool.
+- A non-HTTP gateway value from the stream endpoint is refused before curl
+  runs, and a saved HLS playlist is no longer accepted as a finished episode.
+- The anime title in the "Fetching episodes" line goes through `hdec` like
+  every other provider title.
+- `-C` takes the history lock, so a download finishing at the same time cannot
+  write the cleared rows back.
+- Season texts are fetched four at a time instead of one by one.
+- The per-episode download lock waits for a live download instead of giving up
+  after 60 s, keys on the canonical path, and prunes month-old lock files.
+- `-D -n N` with a piped stdin no longer requires a menu program it never
+  opens, and the anime range prompt rejects a reversed range.
+- README documents the environment variables.
+- Cleanups: the movie flow, the anime gap fill and the batch download loop are
+  separate functions now; the unreachable `NoResults` arm and a redundant
+  clone are gone; comments no longer cite the removed shell script.
+
 ## [1.9.3] - 2026-12-07
 ### Fixed
 
