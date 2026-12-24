@@ -293,14 +293,16 @@ pub fn resolve_stream_url(http: &Http, worker_url: &str) -> Option<String> {
         .trim_end_matches('/')
         .to_string();
     let mut tokens_json = String::new();
-    for _ in 0..5 {
+    for i in 0..5 {
         tokens_json = http
             .get(&format!("{base}/api/links?vcloud={vcloud}"), None, 10)
             .unwrap_or_default();
         if !tokens_json.is_empty() && !tokens_json.contains("\"tokens\":{}") {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if i < 4 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
     }
     if tokens_json.is_empty() {
         return Some(worker_url.to_string());
@@ -380,11 +382,18 @@ pub fn season_text(http: &Http, item: &Item, sn: u32) -> Option<String> {
     if groups.is_empty() {
         return None;
     }
-    let mut gm: Vec<(String, String, String, Vec<u64>)> = Vec::new();
-    for (gk, gq, gz) in groups {
-        let eps = group_eps(http, &gk);
-        gm.push((gk, gq, gz, eps));
-    }
+    let gm: Vec<(String, String, String, Vec<u64>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = groups
+            .into_iter()
+            .map(|(gk, gq, gz)| {
+                s.spawn(move || {
+                    let eps = group_eps(http, &gk);
+                    (gk, gq, gz, eps)
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
     let mut nums: BTreeSet<u64> = BTreeSet::new();
     for (_, _, _, eps) in &gm {
         nums.extend(eps.iter().copied());
@@ -650,6 +659,41 @@ esac
         );
 
         std::env::remove_var("VICINE_CURL");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn season_text_merges_quality_groups() {
+        let dir = std::env::temp_dir().join(format!(
+            "vicine-rs-season-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = fake_curl(&dir);
+        let http = Http {
+            curl: script.to_string_lossy().into_owned(),
+        };
+        let item = Item {
+            raw: serde_json::json!({"groups":[
+                {"season":1,"quality":"720p","size":"1GB","k":"gs1a"},
+                {"season":1,"quality":"1080p","size":"2GB","k":"gs1b"}
+            ]}),
+            ..Default::default()
+        };
+        let s1 = season_text(&http, &item, 1).unwrap();
+        assert!(
+            s1.contains("Episode 1 : hapi:gs1a:1,1GB,720p : hapi:gs1b:1,2GB,1080p"),
+            "{s1}"
+        );
+        assert!(
+            s1.contains("Episode 2 : hapi:gs1a:2,1GB,720p : hapi:gs1b:2,2GB,1080p"),
+            "{s1}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
