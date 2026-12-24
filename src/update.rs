@@ -7,8 +7,9 @@ use crate::ui::{self, col};
 pub fn update_script() -> ! {
     ui::warn(concat!(
         "This is the compiled Rust build of vicine: there is no script to replace. ",
-        "Update it through your package manager, or rebuild from the source tree ",
-        "(cargo install --path .)"
+        "Update with your package manager, or reinstall: ",
+        "curl -fsSL https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/install.sh | sh ",
+        "(or: cargo install --git https://github.com/spaciousejar/vicine-cli.git)"
     ));
     std::process::exit(0);
 }

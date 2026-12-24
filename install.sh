@@ -20,11 +20,21 @@ case "$arch" in
 esac
 
 target="${arch_tag}-${os_tag}"
-version="${VICINE_VERSION:-$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" | sed 's#.*/##')}"
-[ -n "$version" ] || { echo "could not determine latest release" >&2; exit 1; }
+version="${VICINE_VERSION:-}"
+if [ -z "$version" ]; then
+  version=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" | sed 's#.*/##')
+fi
+case "$version" in
+  v[0-9]*) ;;
+  *) echo "could not determine a release version (got: ${version:-empty}); set VICINE_VERSION=vX.Y.Z" >&2; exit 1 ;;
+esac
 
 url="https://github.com/${REPO}/releases/download/${version}/${BIN}-${target}.tar.gz"
-dir="${INSTALL_DIR:-$HOME/.local/bin}"
+dir="${INSTALL_DIR:-}"
+if [ -z "$dir" ]; then
+  [ -n "${HOME:-}" ] || { echo "HOME is not set; set INSTALL_DIR" >&2; exit 1; }
+  dir="$HOME/.local/bin"
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM

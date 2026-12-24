@@ -216,7 +216,13 @@ pub fn do_download(ctx: &Ctx, url: &str, name: &str, referer: Option<&str>, quie
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _lock = lock_download(ctx, &base);
+    let _lock = match lock_download(ctx, &base) {
+        Some(f) => f,
+        None => {
+            ui::warn(&format!("Could not lock download: {}", base.display()));
+            return 1;
+        }
+    };
 
     if let Some(existing) = dl_find(&base) {
         ui::warn(&format!(

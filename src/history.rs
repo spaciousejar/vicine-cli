@@ -42,6 +42,8 @@ impl Row {
 }
 
 pub fn read_rows(path: &Path) -> Vec<Row> {
+    // Take the same lock as writers so readers do not see a mid-replace window.
+    let _lock = Lock::acquire(path);
     fs::read_to_string(path)
         .map(|s| s.lines().map(Row::from_line).collect())
         .unwrap_or_default()

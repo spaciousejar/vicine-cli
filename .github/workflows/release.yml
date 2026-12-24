@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to release (leave empty when running from a tag)"
-        required: false
+        description: "Tag to release (e.g. v2.0.0)"
+        required: true
   push:
     tags:
       - "v*"
@@ -26,18 +26,16 @@ jobs:
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
           case "$tag" in v[0-9]*) ;; *) echo "tag must look like vX.Y.Z (got: $tag)" >&2; exit 1 ;; esac
+          ver="${tag#v}"
+          cargo_ver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          [ "$cargo_ver" = "$ver" ] || { echo "tag $ver does not match Cargo.toml $cargo_ver" >&2; exit 1; }
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --generate-notes
 
   test:
     needs: create-release
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+    uses: ./.github/workflows/rust.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
 
   build:
     name: build (${{ matrix.target }})
