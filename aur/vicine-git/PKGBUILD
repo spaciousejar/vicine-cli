@@ -1,7 +1,7 @@
 # Maintainer: spaciousejar <thedarkspacian@proton.me>
 
 pkgname=vicine-git
-pkgver=2.0.0.r0
+pkgver=2.0.1
 pkgrel=1
 pkgdesc="Search, stream, and download movies, series and anime from the terminal (git)"
 arch=('x86_64' 'aarch64')

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-25
+
+- Add release workflow, prebuilt binaries, and one-line install script
+- Add Windows support (file locking, paths, null device, PATHEXT lookup)
+- Improve latency: parallel season metadata fetch and faster vcloud poll
+- Harden release/install flow (tag/version checks, locked downloads, locked history reads)
+
 ## [2.0.0] - 2026-12-19
 ### Added
 
