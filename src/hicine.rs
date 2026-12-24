@@ -584,8 +584,11 @@ esac
         let mut f = std::fs::File::create(&script).unwrap();
         f.write_all(body.as_bytes()).unwrap();
         drop(f);
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         script
     }
 

@@ -29,23 +29,26 @@ found".
 - For downloads: `yt-dlp`, `ffmpeg`, or `curl`
 - To build: a stable Rust toolchain (edition 2021)
 
-Linux, macOS and Termux are supported. Windows is not.
+Linux, macOS, Termux and Windows are supported.
 
-## Build and install
+## Install
 
 ```sh
-cargo build --release
-install -Dm755 target/release/vicine ~/.local/bin/vicine
+curl -fsSL https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/install.sh | sh
 ```
 
-Or install with Cargo:
+Installs a prebuilt binary to `~/.local/bin` (set `INSTALL_DIR` or `VICINE_VERSION` to override).
+
+Or with Cargo:
 
 ```sh
-cargo install --path .
+cargo install --git https://github.com/spaciousejar/vicine-cli.git
 ```
 
 On Arch, install from the AUR: `yay -S vicine` (or `vicine-git` for the
 latest commit). The package files are in [aur/](aur/).
+
+Windows: download the `x86_64-pc-windows-msvc` zip from [Releases](https://github.com/spaciousejar/vicine-cli/releases) (or `cargo install --git https://github.com/spaciousejar/vicine-cli.git`).
 
 ## Usage
 

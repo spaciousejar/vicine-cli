@@ -4,7 +4,6 @@
 use crate::ui;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -69,10 +68,8 @@ fn unique(base: &Path, tag: &str) -> PathBuf {
     base.with_file_name(name)
 }
 
-/// Exclusive cross-process lock on `<histfile>.lock`. flock belongs to the
-/// open file description and the kernel drops it when the process dies, so
-/// there is no pid to reuse, no stale lock to break, and no window where a
-/// waiter can remove a live holder's lock.
+/// Exclusive cross-process lock on `<histfile>.lock`. The OS releases it
+/// when the process dies, so there is no pid to reuse and no stale lock.
 struct Lock {
     _file: File,
 }
@@ -87,15 +84,14 @@ impl Lock {
             .truncate(false)
             .open(&path)
             .ok()?;
-        let fd = file.as_raw_fd();
         for _ in 0..100 {
-            if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                return Some(Lock { _file: file });
+            match file.try_lock() {
+                Ok(()) => return Some(Lock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(_) => return None,
             }
-            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
         }
         None
     }
@@ -151,7 +147,7 @@ pub fn update_history(
         .open(&stage)
         .and_then(|mut f| f.write_all(content.as_bytes()))
         .is_ok()
-        && fs::rename(&stage, histfile).is_ok();
+        && crate::proc::atomic_replace(&stage, histfile);
     if !wrote {
         let _ = fs::remove_file(&stage);
         ui::warn(&format!(

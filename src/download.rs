@@ -8,7 +8,6 @@ use crate::proc;
 use crate::text::sanitize;
 use crate::ui;
 use std::io::Read;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -94,10 +93,6 @@ fn run_inherit(prog: &str, args: &[String]) -> i32 {
     }
 }
 
-fn rename(from: &Path, to: &Path) -> bool {
-    std::fs::rename(from, to).is_ok()
-}
-
 /// Final file and extension-less base paths for a download name. Any `..` or
 /// `.` path component in the name drops the whole subdirectory, so a hostile
 /// title can never leave `download_dir`.
@@ -159,22 +154,15 @@ fn lock_download(ctx: &Ctx, base: &Path) -> Option<std::fs::File> {
         .truncate(false)
         .open(dir.join(format!("{h:016x}.lock")))
         .ok()?;
-    let fd = std::os::unix::io::AsRawFd::as_raw_fd(&file);
-    if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock {
-            return None;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            // A contended lock belongs to a live download, which can take an
+            // hour: wait for it instead of giving up after a fixed time.
+            crate::ui::info("Waiting for another vicine download of this episode...");
+            file.lock().ok()?;
         }
-        // A contended lock belongs to a live download, which can take an
-        // hour: wait for it instead of giving up after a fixed time.
-        crate::ui::info("Waiting for another vicine download of this episode...");
-        loop {
-            if unsafe { libc::flock(fd, libc::LOCK_EX) } == 0 {
-                break;
-            }
-            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                return None;
-            }
-        }
+        Err(_) => return None,
     }
     prune_lock_dir(&dir);
     Some(file)
@@ -211,7 +199,8 @@ fn prune_lock_dir(dir: &Path) {
         else {
             continue;
         };
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        if f.try_lock().is_ok() {
+            drop(f);
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -303,7 +292,11 @@ pub fn do_download(ctx: &Ctx, url: &str, name: &str, referer: Option<&str>, quie
         }
         // yt-dlp sometimes finishes the transfer but fails its own rename.
         let part_size = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        if rc != 0 && part_size > 10_485_760 && stage_ok(&part) && rename(&part, &file) {
+        if rc != 0
+            && part_size > 10_485_760
+            && stage_ok(&part)
+            && crate::proc::atomic_replace(&part, &file)
+        {
             ui::ok(&format!(
                 "Saved: {} (yt-dlp .part recovery)",
                 file.display()
@@ -387,7 +380,7 @@ pub fn do_download(ctx: &Ctx, url: &str, name: &str, referer: Option<&str>, quie
             let _ = std::fs::remove_file(&part);
             return rc;
         }
-        if rc == 0 && stage_ok(&part) && rename(&part, &file) {
+        if rc == 0 && stage_ok(&part) && crate::proc::atomic_replace(&part, &file) {
             ui::ok(&format!("Saved: {}", file.display()));
             return 0;
         }
@@ -400,7 +393,7 @@ pub fn do_download(ctx: &Ctx, url: &str, name: &str, referer: Option<&str>, quie
         let _ = std::fs::remove_file(&part);
         return rc;
     }
-    if rc == 0 && stage_ok(&part) && rename(&part, &file) {
+    if rc == 0 && stage_ok(&part) && crate::proc::atomic_replace(&part, &file) {
         ui::ok(&format!("Saved: {}", file.display()));
         return 0;
     }

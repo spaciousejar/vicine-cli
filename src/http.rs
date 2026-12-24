@@ -117,7 +117,7 @@ impl Http {
         let mut args = vec![
             "-sSI",
             "-o",
-            "/dev/null",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
             "-w",
             "%{http_code}",
             "-r",
@@ -172,7 +172,15 @@ impl Http {
     /// `curl -sfL -r 0-0`: did the range request succeed?
     pub fn range_ok(&self, url: &str, referer: Option<&str>, max_time: u32) -> bool {
         let mt = max_time.to_string();
-        let mut args = vec!["-sfL", "-r", "0-0", "-o", "/dev/null", "--max-time", &mt];
+        let mut args = vec![
+            "-sfL",
+            "-r",
+            "0-0",
+            "-o",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+            "--max-time",
+            &mt,
+        ];
         if let Some(r) = referer {
             args.push("-e");
             args.push(r);
@@ -195,7 +203,7 @@ impl Http {
             "-r",
             "0-0",
             "-o",
-            "/dev/null",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
             "--max-time",
             &mt,
             "-w",

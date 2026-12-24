@@ -33,23 +33,77 @@ fn is_executable(p: &Path) -> bool {
     }
 }
 
-/// `command -v`: a path with '/' is checked directly, a bare name via PATH.
+/// `command -v`: a path with '/' (or '\' on Windows) is checked directly,
+/// a bare name via PATH. On Windows, PATHEXT extensions are tried.
 pub fn which(prog: &str) -> Option<PathBuf> {
     if prog.is_empty() {
         return None;
     }
-    if prog.contains('/') {
+    if prog.contains('/') || prog.contains('\\') {
         let p = PathBuf::from(prog);
         return is_executable(&p).then_some(p);
     }
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(prog))
-        .find(|p| is_executable(p))
+    #[cfg(windows)]
+    {
+        let exts: Vec<String> = std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        for dir in std::env::split_paths(&path) {
+            let p = dir.join(prog);
+            if is_executable(&p) {
+                return Some(p);
+            }
+            for ext in &exts {
+                let p = dir.join(format!("{prog}{ext}"));
+                if is_executable(&p) {
+                    return Some(p);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::split_paths(&path)
+            .map(|d| d.join(prog))
+            .find(|p| is_executable(p))
+    }
 }
 
 pub fn have(prog: &str) -> bool {
     which(prog).is_some()
+}
+
+/// Rename `from` to `to`, replacing an existing target. Windows rename fails
+/// when the target exists, so swap via a backup there.
+pub fn atomic_replace(from: &Path, to: &Path) -> bool {
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(from, to).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        if std::fs::rename(from, to).is_ok() {
+            return true;
+        }
+        let mut backup = to.as_os_str().to_os_string();
+        backup.push(".bak");
+        let backup = PathBuf::from(backup);
+        let _ = std::fs::remove_file(&backup);
+        if std::fs::rename(to, &backup).is_ok() {
+            if std::fs::rename(from, to).is_ok() {
+                let _ = std::fs::remove_file(&backup);
+                return true;
+            }
+            let _ = std::fs::rename(&backup, to);
+            return false;
+        }
+        std::fs::rename(from, to).is_ok()
+    }
 }
 
 /// First available program from a comma-separated list.
