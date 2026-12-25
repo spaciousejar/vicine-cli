@@ -29,7 +29,8 @@ case "$version" in
   *) echo "could not determine a release version (got: ${version:-empty}); set VICINE_VERSION=vX.Y.Z" >&2; exit 1 ;;
 esac
 
-url="https://github.com/${REPO}/releases/download/${version}/${BIN}-${target}.tar.gz"
+asset="${BIN}-${target}.tar.gz"
+url="https://github.com/${REPO}/releases/download/${version}/${asset}"
 dir="${INSTALL_DIR:-}"
 if [ -z "$dir" ]; then
   [ -n "${HOME:-}" ] || { echo "HOME is not set; set INSTALL_DIR" >&2; exit 1; }
@@ -40,8 +41,20 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 echo "installing ${BIN} ${version} (${target}) to ${dir}"
-curl -fsSL "$url" -o "$tmp/${BIN}.tar.gz"
-tar -C "$tmp" -xzf "$tmp/${BIN}.tar.gz"
+curl -fsSL "$url" -o "$tmp/${asset}"
+if curl -fsSL "$url.sha256" -o "$tmp/${asset}.sha256"; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$tmp" && sha256sum -c "${asset}.sha256")
+  elif command -v shasum >/dev/null 2>&1; then
+    (cd "$tmp" && shasum -a 256 -c "${asset}.sha256")
+  else
+    echo "no sha256 tool found; cannot verify download" >&2
+    exit 1
+  fi
+else
+  echo "warning: no checksum file for ${version}; skipping verification" >&2
+fi
+tar -C "$tmp" -xzf "$tmp/${asset}"
 mkdir -p "$dir"
 # install(1) is not POSIX; use cp+chmod.
 cp "$tmp/$BIN" "$dir/$BIN"

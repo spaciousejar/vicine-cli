@@ -48,29 +48,17 @@ fn spawn(prog: &str, args: &[String]) -> (Option<Child>, i32) {
 
 pub fn play_url(ctx: &Ctx, url: &str, name: &str, referer: Option<&str>) -> PlayOutcome {
     check_stream_url(url);
-    if ctx.player_function != "download" {
-        if let Some(code) = ctx.http.probe_code_follow(url, referer, 10) {
-            if matches!(code, 401 | 403 | 404 | 410) {
-                ui::warn(&format!(
-                    "Source rejected the link (HTTP {code}). Try another quality (-q) or retry later."
-                ));
-                return PlayOutcome::rc(1);
-            }
+    if ctx.player_function != "download" && !url.contains("googleusercontent.com") {
+        let mut code = ctx.http.probe_code_follow(url, referer, 10);
+        if code == Some(429) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            code = ctx.http.probe_code_follow(url, referer, 10);
         }
-        let body = ctx.http.body_range(url, "0-63", 6, 64);
-        let body: String = String::from_utf8_lossy(&body)
-            .chars()
-            .filter(|c| !matches!(c, '\0' | '\n' | '\t' | '\r' | ' '))
-            .collect::<String>()
-            .to_lowercase();
-        if body.starts_with("<!doc")
-            || body.starts_with("<html")
-            || body.starts_with("<?xml")
-            || body.starts_with("accessdenied")
-            || body.starts_with("notfound")
-            || body.starts_with("forbidden")
-        {
-            ui::warn("Source returned a page/error instead of media. Try another quality (-q) or retry later.");
+        if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
+            ui::warn(&format!(
+                "Source rejected the link (HTTP {}). Try another quality (-q) or retry later.",
+                code.unwrap_or(0)
+            ));
             return PlayOutcome::rc(1);
         }
     }

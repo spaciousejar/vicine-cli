@@ -1,7 +1,6 @@
 // Pure text helpers for provider payloads (titles, link rows, episode rows).
 
 use regex::Regex;
-use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 fn re(pattern: &str) -> Regex {
@@ -60,26 +59,12 @@ pub fn sanitize(s: &str) -> String {
 }
 
 fn cksum(s: &str) -> String {
-    let child = Command::new("cksum")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return "0".into();
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        let _ = stdin.write_all(s.as_bytes());
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    match child.wait_with_output() {
-        Ok(out) => String::from_utf8_lossy(&out.stdout)
-            .split_whitespace()
-            .next()
-            .unwrap_or("0")
-            .to_string(),
-        Err(_) => "0".into(),
-    }
+    format!("{h:016x}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

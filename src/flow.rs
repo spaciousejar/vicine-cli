@@ -221,8 +221,12 @@ pub fn movie_playable(ctx: &Ctx, links: &[Link], quality: &str) -> Option<String
         let Some(mr) = hicine::resolve_stream_url(&ctx.http, u) else {
             continue;
         };
-        let code = ctx.http.probe_code(&mr, None, 4);
-        if code == Some(206) {
+        let mut code = ctx.http.probe_code_follow(&mr, None, 6);
+        if code == Some(429) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            code = ctx.http.probe_code_follow(&mr, None, 6);
+        }
+        if matches!(code, Some(200) | Some(206)) {
             return Some(mr);
         }
         if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
@@ -230,6 +234,15 @@ pub fn movie_playable(ctx: &Ctx, links: &[Link], quality: &str) -> Option<String
                 "Source rejected the link (HTTP {}).",
                 code.unwrap_or(0)
             ));
+            continue;
+        }
+        if matches!(
+            code,
+            Some(429) | Some(500) | Some(502) | Some(503) | Some(504)
+        ) {
+            if fallback.is_none() {
+                fallback = Some(mr.clone());
+            }
             continue;
         }
         let body = ctx.http.body_range(&mr, "0-31", 6, 64);
@@ -251,8 +264,8 @@ pub fn movie_playable(ctx: &Ctx, links: &[Link], quality: &str) -> Option<String
             ui::warn("Source is a page, not media — next quality.");
             continue;
         }
-        if body.starts_with("access denied")
-            || body.starts_with("not found")
+        if body.starts_with("accessdenied")
+            || body.starts_with("notfound")
             || body.starts_with("forbidden")
         {
             ui::warn("Source rejected the link — next quality.");
@@ -295,7 +308,8 @@ pub fn episode_loop(
     let title = item.display_title();
     let mut slug = item.url_slug.clone();
     let mut prev: Option<Child> = None;
-    let mut rc;
+    let mut rc: i32 = 1;
+    let mut failed = 0i32;
     loop {
         let total = ep_list.last().map(|e| e.num).unwrap_or(0);
         let first = ep_list.first().map(|e| e.num).unwrap_or(1);
@@ -325,8 +339,17 @@ pub fn episode_loop(
             let Some(mr) = hicine::resolve_stream_url(&ctx.http, &cand.url) else {
                 continue;
             };
-            let code = ctx.http.probe_code(&mr, None, 4);
-            if code == Some(206) {
+            if mr.contains("googleusercontent.com") {
+                resolved = Some(mr);
+                picked = cand.clone();
+                break;
+            }
+            let mut code = ctx.http.probe_code_follow(&mr, None, 6);
+            if code == Some(429) {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                code = ctx.http.probe_code_follow(&mr, None, 6);
+            }
+            if matches!(code, Some(200) | Some(206)) {
                 resolved = Some(mr);
                 picked = cand.clone();
                 break;
@@ -336,6 +359,15 @@ pub fn episode_loop(
                     "Source rejected the link (HTTP {}).",
                     code.unwrap_or(0)
                 ));
+                continue;
+            }
+            if matches!(
+                code,
+                Some(429) | Some(500) | Some(502) | Some(503) | Some(504)
+            ) {
+                if fallback.is_none() {
+                    fallback = Some((mr.clone(), cand.clone()));
+                }
                 continue;
             }
             let body = ctx.http.body_range(&mr, "0-31", 6, 64);
@@ -370,7 +402,6 @@ pub fn episode_loop(
                 Some(v) => v,
                 None => {
                     ui::warn("No playable source for this episode. Try another quality (-q) or retry later.");
-                    rc = 1;
                     break;
                 }
             },
@@ -408,6 +439,8 @@ pub fn episode_loop(
                     &sn.to_string(),
                     &cur_ep.to_string(),
                 );
+            } else {
+                failed = 1;
             }
             if let Some(end) = range_end {
                 if cur_ep < end {
@@ -416,11 +449,19 @@ pub fn episode_loop(
                             cur_ep = n;
                             continue;
                         }
-                        None => return rc,
+                        None => {
+                            if let Some(c) = prev.take() {
+                                crate::proc::reap(c);
+                            }
+                            return if failed != 0 { 1 } else { rc };
+                        }
                     }
                 }
             }
-            return rc;
+            if let Some(c) = prev.take() {
+                crate::proc::reap(c);
+            }
+            return if failed != 0 { 1 } else { rc };
         }
 
         if slug.is_empty() {
@@ -528,6 +569,9 @@ pub fn episode_loop(
             }
             _ => break,
         }
+    }
+    if let Some(c) = prev.take() {
+        crate::proc::reap(c);
     }
     rc
 }
@@ -640,6 +684,9 @@ pub fn play_season_zip(ctx: &mut Ctx, item: &Item, sn: u32) -> i32 {
     }
     let outcome = player::play_url(ctx, &resolved, &format!("{title} :: {label}"), None);
     let rc = outcome.rc;
+    if let Some(c) = outcome.child {
+        crate::proc::reap(c);
+    }
     if ctx.exit_after() {
         std::process::exit(rc);
     }
@@ -808,6 +855,9 @@ fn play_movie(ctx: &mut Ctx, item: &Item, title: &str, slug: &str) -> i32 {
     }
     let outcome = player::play_url(ctx, &resolved, title, None);
     let rc = outcome.rc;
+    if let Some(c) = outcome.child {
+        crate::proc::reap(c);
+    }
     if ctx.exit_after() {
         std::process::exit(rc);
     }
@@ -828,7 +878,10 @@ fn play_movie(ctx: &mut Ctx, item: &Item, title: &str, slug: &str) -> i32 {
         match ctrl.as_str() {
             "replay" => {
                 if let Some(r) = movie_playable(ctx, &parsed, &ctx.quality) {
-                    let _ = player::play_url(ctx, &r, title, None);
+                    let out = player::play_url(ctx, &r, title, None);
+                    if let Some(c) = out.child {
+                        crate::proc::reap(c);
+                    }
                 }
             }
             "change_quality" => {
@@ -838,7 +891,10 @@ fn play_movie(ctx: &mut Ctx, item: &Item, title: &str, slug: &str) -> i32 {
                     ctx.quality = q;
                 }
                 if let Some(r) = movie_playable(ctx, &parsed, &ctx.quality) {
-                    let _ = player::play_url(ctx, &r, title, None);
+                    let out = player::play_url(ctx, &r, title, None);
+                    if let Some(c) = out.child {
+                        crate::proc::reap(c);
+                    }
                 }
             }
             _ => break,
@@ -966,11 +1022,8 @@ pub fn cmd_search(ctx: &mut Ctx, query: &str) -> SearchOutcome {
             if !ctx.info_only && !ctx.download_all_mode {
                 ui::die(&format!("Search failed: {HICINE_BASE} unreachable"));
             }
-            ctx.pc_rc = provider_chain(ctx, query, "API unreachable");
-            return SearchOutcome {
-                rc: ctx.pc_rc,
-                selected: None,
-            };
+            let rc = provider_chain(ctx, query, "API unreachable");
+            return SearchOutcome { rc, selected: None };
         };
         let items = hicine::map_list(&v, "items");
         let items = rank_items(items, query);
@@ -1000,14 +1053,11 @@ pub fn cmd_search(ctx: &mut Ctx, query: &str) -> SearchOutcome {
             }
         }
     }
-    ctx.pc_rc = provider_chain(ctx, query, "no confident match");
-    if ctx.pc_rc != 0 {
+    let rc = provider_chain(ctx, query, "no confident match");
+    if rc != 0 {
         ui::warn(&format!("No confident match for: {query}"));
     }
-    SearchOutcome {
-        rc: ctx.pc_rc,
-        selected: None,
-    }
+    SearchOutcome { rc, selected: None }
 }
 
 pub fn cmd_catalog(ctx: &mut Ctx, key: &str, label: &str, ct_filter: Option<&str>) -> i32 {
@@ -1277,13 +1327,13 @@ pub fn download_all_item(ctx: &mut Ctx, item: &mut Item) -> i32 {
             format!("{nsel} seasons")
         };
         let ep_label = if total == 1 { "episode" } else { "episodes" };
-        print!(
-            "\n  {}Download {total} {ep_label} of '{title}' ({sel_label})?{} [Y/n] ",
-            col(ui::C_YELLOW),
-            col(ui::C_RESET)
-        );
-        let _ = std::io::Write::flush(&mut std::io::stdout());
         if std::io::stdin().is_terminal() {
+            print!(
+                "\n  {}Download {total} {ep_label} of '{title}' ({sel_label})?{} [Y/n] ",
+                col(ui::C_YELLOW),
+                col(ui::C_RESET)
+            );
+            let _ = std::io::Write::flush(&mut std::io::stdout());
             let yn = read_line();
             if !(yn.is_empty() || yn == "y" || yn == "Y") {
                 std::process::exit(0);

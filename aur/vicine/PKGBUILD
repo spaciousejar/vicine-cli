@@ -15,7 +15,7 @@ optdepends=('yt-dlp: downloads'
             'dmenu: alternative selection menu')
 makedepends=('cargo')
 source=("${url}/archive/v${pkgver}.tar.gz")
-# TODO: replace SKIP with the `makepkg -g` output once the Rust release tag exists.
+# The release AUR workflow updates pkgver and sha256sums on publish.
 sha256sums=('SKIP')
 
 prepare() {

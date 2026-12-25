@@ -184,6 +184,9 @@ pub fn host_url(http: &Http, token: &str) -> Result<String, ()> {
             fallback = Some(url.clone());
         }
         if *direct {
+            if url.contains("googleusercontent.com") {
+                return Ok(url);
+            }
             probes += 1;
             if probes > 2 {
                 continue;

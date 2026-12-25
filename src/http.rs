@@ -140,7 +140,7 @@ impl Http {
     pub fn body_range(&self, url: &str, range: &str, max_time: u32, limit: u64) -> Vec<u8> {
         let mt = max_time.to_string();
         let mut child = match self
-            .cmd(&["-s", "-r", range, "--max-time", &mt, url])
+            .cmd(&["-sL", "-r", range, "--max-time", &mt, url])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

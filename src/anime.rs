@@ -249,6 +249,9 @@ pub fn anime_play_episode(
             Some(ANIME_EMBED_REF),
         );
         let rc = out.rc;
+        if let Some(c) = out.child {
+            crate::proc::reap(c);
+        }
         if rc == 0 {
             history::update_history(
                 &ctx.histfile,
@@ -269,7 +272,8 @@ pub fn anime_play_episode(
 /// Play loop: tracks the list row so split-cour repeats stay distinct.
 /// Returns the exit code of the last episode played.
 pub fn anime_play_loop(ctx: &mut Ctx, st: &mut AnimeState) -> i32 {
-    let mut last_rc = 0;
+    let mut last_rc = 1;
+    let mut failed = 0i32;
     loop {
         if !st.ep_list.contains(&st.cur_ep) {
             ui::warn(&format!("Episode {} not available.", st.cur_ep));
@@ -297,6 +301,9 @@ pub fn anime_play_loop(ctx: &mut Ctx, st: &mut AnimeState) -> i32 {
         if rc >= 130 {
             std::process::exit(rc);
         }
+        if rc != 0 {
+            failed = 1;
+        }
 
         if let Some(end) = st.range_end.clone() {
             if (end != "last" && st.cur_ep.to_string() == end) || st.cur_row >= total {
@@ -309,7 +316,7 @@ pub fn anime_play_loop(ctx: &mut Ctx, st: &mut AnimeState) -> i32 {
         }
         // -d is a one-shot download (or a range), like the hicine series path.
         if ctx.player_function == "download" {
-            return last_rc;
+            return if failed != 0 { 1 } else { last_rc };
         }
 
         let mut opts = vec!["replay".to_string()];

@@ -150,6 +150,13 @@ pub fn spawn_detached(
     cmd.spawn()
 }
 
+/// Reap a detached child in the background so it does not become a zombie.
+pub fn reap(mut c: Child) {
+    std::thread::spawn(move || {
+        let _ = c.wait();
+    });
+}
+
 /// Run `f` over `jobs` with at most `n` at a time. Exits the process when a
 /// job reports an interrupt (rc >= 130). Updates `done`/`failed` and returns
 /// the successful results.
