@@ -115,7 +115,7 @@ impl Http {
     pub fn probe_code(&self, url: &str, referer: Option<&str>, max_time: u32) -> Option<u32> {
         let mt = max_time.to_string();
         let mut args = vec![
-            "-sSI",
+            "-sSL",
             "-o",
             if cfg!(windows) { "NUL" } else { "/dev/null" },
             "-w",
