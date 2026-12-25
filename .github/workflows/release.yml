@@ -38,7 +38,7 @@ jobs:
       ref: ${{ inputs.tag || github.ref }}
 
   build:
-    name: build (${{ matrix.target }})
+    name: build (${{ matrix.targets }})
     needs: test
     runs-on: ${{ matrix.os }}
     strategy:
@@ -46,30 +46,27 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
+            targets: x86_64-unknown-linux-musl
             cross: false
           - os: ubuntu-latest
-            target: aarch64-unknown-linux-musl
+            targets: aarch64-unknown-linux-musl
             cross: true
           - os: macos-latest
-            target: x86_64-apple-darwin
-            cross: false
-          - os: macos-latest
-            target: aarch64-apple-darwin
+            targets: x86_64-apple-darwin aarch64-apple-darwin
             cross: false
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
             cross: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Install Rust target
-        run: rustup target add ${{ matrix.target }}
+      - name: Install Rust targets
+        run: rustup target add ${{ matrix.targets }}
 
       - name: Install musl tools
-        if: matrix.target == 'x86_64-unknown-linux-musl'
+        if: matrix.targets == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Install cross
@@ -79,11 +76,13 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release --locked --target ${{ matrix.target }}
-          else
-            cargo build --release --locked --target ${{ matrix.target }}
-          fi
+          for target in ${{ matrix.targets }}; do
+            if [ "${{ matrix.cross }}" = "true" ]; then
+              cross build --release --locked --target "$target"
+            else
+              cargo build --release --locked --target "$target"
+            fi
+          done
 
       - name: Package and upload
         shell: bash
@@ -93,12 +92,14 @@ jobs:
           tag="${{ inputs.tag || github.ref_name }}"
           case "$tag" in v[0-9]*) ;; *) echo "tag must look like vX.Y.Z (got: $tag)" >&2; exit 1 ;; esac
           mkdir -p dist
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            cp target/${{ matrix.target }}/release/vicine.exe dist/
-            (cd dist && 7z a ../vicine-${{ matrix.target }}.zip vicine.exe)
-            gh release upload "$tag" vicine-${{ matrix.target }}.zip --clobber
-          else
-            cp target/${{ matrix.target }}/release/vicine dist/
-            tar -C dist -czf vicine-${{ matrix.target }}.tar.gz vicine
-            gh release upload "$tag" vicine-${{ matrix.target }}.tar.gz --clobber
-          fi
+          for target in ${{ matrix.targets }}; do
+            if [ "${{ matrix.os }}" = "windows-latest" ]; then
+              cp "target/$target/release/vicine.exe" dist/
+              (cd dist && 7z a "../vicine-$target.zip" vicine.exe)
+              gh release upload "$tag" "vicine-$target.zip" --clobber
+            else
+              cp "target/$target/release/vicine" dist/
+              tar -C dist -czf "vicine-$target.tar.gz" vicine
+              gh release upload "$tag" "vicine-$target.tar.gz" --clobber
+            fi
+          done
