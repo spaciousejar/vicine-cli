@@ -9,8 +9,8 @@ use crate::history::{self, Row};
 use crate::http::read_line;
 use crate::player;
 use crate::text::{
-    eps_by_request, hdec, parse_episodes, parse_links, qualities_of, range_bounds, sanitize,
-    Episode, Link,
+    episode_variants, eps_by_request, hdec, parse_episodes, parse_links, qualities_of,
+    range_bounds, sanitize, Episode, Link,
 };
 use crate::ui;
 use crate::ui::col;
@@ -216,13 +216,21 @@ pub fn movie_playable(ctx: &Ctx, links: &[Link], quality: &str) -> Option<String
     let mut fallback: Option<String> = None;
     for (i, u) in urls.iter().enumerate() {
         if i > 0 {
-            ui::warn("Trying next source...");
+            ui::warn(&format!("Trying next source ({}/{})...", i + 1, urls.len()));
         }
         let Some(mr) = hicine::resolve_stream_url(&ctx.http, u) else {
             continue;
         };
-        if ctx.http.probe_code(&mr, None, 4) == Some(206) {
+        let code = ctx.http.probe_code(&mr, None, 4);
+        if code == Some(206) {
             return Some(mr);
+        }
+        if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
+            ui::warn(&format!(
+                "Source rejected the link (HTTP {}).",
+                code.unwrap_or(0)
+            ));
+            continue;
         }
         let body = ctx.http.body_range(&mr, "0-31", 6, 64);
         let body: String = String::from_utf8_lossy(&body)
@@ -282,6 +290,7 @@ pub fn episode_loop(
     mut cur_ep: u64,
     mut sn: u32,
     mut range_end: Option<u64>,
+    season_text: &str,
 ) -> i32 {
     let title = item.display_title();
     let mut slug = item.url_slug.clone();
@@ -294,20 +303,87 @@ pub fn episode_loop(
             rc = 1;
             break;
         };
-        let Some(resolved) = hicine::resolve_stream_url(&ctx.http, &ep.url) else {
-            ui::warn("Failed to resolve URL.");
-            rc = 1;
-            break;
+        let candidates = {
+            let v = episode_variants(season_text, cur_ep, &ctx.quality);
+            if v.is_empty() {
+                vec![ep.clone()]
+            } else {
+                v
+            }
+        };
+        let mut resolved: Option<String> = None;
+        let mut fallback: Option<(String, Episode)> = None;
+        let mut picked = ep.clone();
+        for (i, cand) in candidates.iter().enumerate() {
+            if i > 0 {
+                ui::warn(&format!(
+                    "Trying next quality ({}/{})...",
+                    i + 1,
+                    candidates.len()
+                ));
+            }
+            let Some(mr) = hicine::resolve_stream_url(&ctx.http, &cand.url) else {
+                continue;
+            };
+            let code = ctx.http.probe_code(&mr, None, 4);
+            if code == Some(206) {
+                resolved = Some(mr);
+                picked = cand.clone();
+                break;
+            }
+            if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
+                ui::warn(&format!(
+                    "Source rejected the link (HTTP {}).",
+                    code.unwrap_or(0)
+                ));
+                continue;
+            }
+            let body = ctx.http.body_range(&mr, "0-31", 6, 64);
+            let body: String = String::from_utf8_lossy(&body)
+                .chars()
+                .filter(|c| !matches!(c, '\0' | '\n' | '\t' | '\r' | ' '))
+                .collect::<String>()
+                .to_lowercase();
+            if body.is_empty() {
+                ui::warn("Source unreachable — next quality.");
+                continue;
+            }
+            if body.starts_with("<!doc")
+                || body.starts_with("<html")
+                || body.starts_with("<?xml")
+                || body.starts_with('{')
+                || body.starts_with('[')
+                || body.starts_with("accessdenied")
+                || body.starts_with("notfound")
+                || body.starts_with("forbidden")
+            {
+                ui::warn("Source is a page, not media — next quality.");
+                continue;
+            }
+            if fallback.is_none() {
+                fallback = Some((mr, cand.clone()));
+            }
+        }
+        let (resolved, picked) = match resolved {
+            Some(r) => (r, picked),
+            None => match fallback {
+                Some(v) => v,
+                None => {
+                    ui::warn("No playable source for this episode. Try another quality (-q) or retry later.");
+                    rc = 1;
+                    break;
+                }
+            },
         };
         wait_prev(&mut prev);
         let name = format!(
             "Episode {} ({}{})",
-            ep.num,
-            ep.quality,
-            if ep.size.is_empty() {
+            picked.num,
+            picked.quality,
+            if picked.size.is_empty() {
                 String::new()
             } else {
-                format!(", {}", ep.size)
+                format!(", {}", picked.size)
             }
         );
         if ctx.player_function == "download" {
@@ -705,7 +781,7 @@ pub fn prompt_action(ctx: &mut Ctx, item: &mut Item) -> i32 {
         if !ctx.requested_eps.is_empty() && !ep_list.iter().any(|e| e.num == cur_ep) {
             ui::die(&format!("Episode {cur_ep} not released in season {sn}."));
         }
-        return episode_loop(ctx, item, ep_list, cur_ep, sn, range_end);
+        return episode_loop(ctx, item, ep_list, cur_ep, sn, range_end, &text);
     }
     play_movie(ctx, item, &title, &slug)
 }
@@ -1502,7 +1578,7 @@ mod tests {
             quality: "720p".into(),
             size: String::new(),
         };
-        let rc = episode_loop(&mut ctx, &item("Test"), vec![ep], 1, 1, None);
+        let rc = episode_loop(&mut ctx, &item("Test"), vec![ep], 1, 1, None, "");
         assert_eq!(rc, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -202,6 +202,88 @@ pub fn parse_episodes(text: &str, want: &str) -> Vec<Episode> {
     out
 }
 
+/// All quality variants for one episode number, preferred first.
+pub fn episode_variants(text: &str, ep_num: u64, want: &str) -> Vec<Episode> {
+    let want = want.trim().to_lowercase();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if !line.starts_with("Episode ") {
+            continue;
+        }
+        let packed = line.contains("vcloud=empty");
+        let ep_part = line
+            .strip_prefix("Episode ")
+            .and_then(|r| r.split(" : ").next())
+            .unwrap_or("");
+        let Some(num) = norm_ep_num(ep_part) else {
+            continue;
+        };
+        if num != ep_num {
+            continue;
+        }
+        let variants_part = match line.find(" : ") {
+            Some(i) => &line[i + 3..],
+            None => "",
+        };
+        let mut out: Vec<Episode> = variants_part
+            .split(" : ")
+            .filter_map(|best| {
+                let url = best.split(',').next().unwrap_or("").trim().to_string();
+                if url.is_empty() {
+                    return None;
+                }
+                let (url, quality, size) = if packed {
+                    let after = best.split_once("vcloud=").map(|(_, r)| r).unwrap_or("");
+                    let tok = after
+                        .split(',')
+                        .map(str::trim)
+                        .find(|f| f.starts_with("http://") || f.starts_with("https://"))?;
+                    let base = url.split('?').next().unwrap_or("");
+                    let qual = best.rsplit(',').next().unwrap_or("").trim().to_string();
+                    (format!("{base}?vcloud={tok}"), qual, String::new())
+                } else {
+                    let rest = best.split_once(',').map(|x| x.1).unwrap_or("");
+                    let qual = rest.rsplit(',').next().unwrap_or("").trim().to_string();
+                    let size = match rest.rfind(',') {
+                        Some(i) => rest[..i].trim().to_string(),
+                        None => String::new(),
+                    };
+                    (url, qual, size)
+                };
+                Some(Episode {
+                    num,
+                    url,
+                    quality,
+                    size,
+                })
+            })
+            .collect();
+        // preferred quality first, then higher resolution first
+        out.sort_by(|a, b| {
+            let am = if !want.is_empty() && a.quality.to_lowercase() == want {
+                0
+            } else {
+                1
+            };
+            let bm = if !want.is_empty() && b.quality.to_lowercase() == want {
+                0
+            } else {
+                1
+            };
+            let ar = super_resolution_of(&a.quality);
+            let br = super_resolution_of(&b.quality);
+            am.cmp(&bm).then(br.cmp(&ar))
+        });
+        return out;
+    }
+    Vec::new()
+}
+
+fn super_resolution_of(q: &str) -> i64 {
+    let digits: String = q.chars().filter(|c| c.is_ascii_digit()).collect();
+    digits.parse().unwrap_or(0)
+}
+
 /// Distinct qualities a season text actually offers, sorted.
 pub fn qualities_of(season_text: &str) -> Vec<String> {
     let mut set = std::collections::BTreeSet::new();
