@@ -1,7 +1,6 @@
 // Terminal UI: colored messages, menus (fzf/rofi/dmenu/custom) and pickers.
 
-use crate::http::feed_stdin;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::process::{Command, Stdio};
 
 pub const C_RESET: &str = "\x1b[0m";
@@ -93,7 +92,9 @@ pub fn menu(cfg: &MenuCfg, prompt: &str, extra: &[String], input: &str) -> Optio
         .stdout(Stdio::piped())
         .spawn();
     let Ok(mut child) = child else { return None };
-    feed_stdin(&mut child, input);
+    if let Some(mut si) = child.stdin.take() {
+        let _ = si.write_all(input.as_bytes());
+    }
     let out = child.wait_with_output().ok()?;
     // A non-zero exit is a cancel (fzf/rofi/dmenu use 1 or 130). An empty
     // pick from a successful menu is still a pick.

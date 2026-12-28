@@ -232,12 +232,10 @@ pub fn parse_args() -> (Ctx, Mode) {
     if !std::io::stdin().is_terminal() && std::env::var_os("VICINE_MENU").is_none() {
         if crate::proc::have("dmenu") {
             menu_cfg.program = "dmenu".into();
-        }
-        if crate::proc::have("rofi") {
+        } else if crate::proc::have("rofi") {
             menu_cfg.program = "rofi".into();
-        }
-        if select_nth.is_none() {
-            select_nth = Some("0".into());
+        } else if select_nth.is_none() {
+            ui::die("No interactive menu in a non-terminal. Pass -n N to select a result.");
         }
     }
 
@@ -315,8 +313,15 @@ pub fn parse_args() -> (Ctx, Mode) {
         "anime" => "type=anime".into(),
         _ => String::new(),
     };
-    if mode == Mode::Browse && browse_col.is_empty() {
-        ui::die("Missing collection name");
+    if mode == Mode::Browse {
+        if browse_col.is_empty() {
+            ui::die("Missing collection name");
+        }
+        if browse_type.is_empty() {
+            ui::die(&format!(
+                "Unknown collection: {browse_col} (try movies, series, bollywood_movies, bollywood_series, anime)"
+            ));
+        }
     }
 
     let ctx = Ctx {

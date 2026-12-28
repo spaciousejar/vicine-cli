@@ -3,7 +3,7 @@
 // behavior, one process per request, arguments passed as a list (never a
 // shell string).
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::process::{Command, Output, Stdio};
 
 pub fn is_http_url(s: &str) -> bool {
@@ -254,12 +254,5 @@ pub fn read_line_opt() -> Option<String> {
     match std::io::stdin().read_line(&mut s) {
         Ok(0) | Err(_) => None,
         Ok(_) => Some(s.trim_end_matches(['\n', '\r']).to_string()),
-    }
-}
-
-/// Write text to a child's stdin.
-pub fn feed_stdin(child: &mut std::process::Child, input: &str) {
-    if let Some(mut si) = child.stdin.take() {
-        let _ = si.write_all(input.as_bytes());
     }
 }

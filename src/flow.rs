@@ -195,6 +195,59 @@ fn resolution_of(desc: &str) -> u64 {
         .unwrap_or(0)
 }
 
+enum Probe {
+    Playable(String),
+    Fallback(String),
+    Reject,
+}
+
+fn probe_media_url(ctx: &Ctx, mr: &str) -> Probe {
+    let mut code = ctx.http.probe_code_follow(mr, None, 6);
+    if code == Some(429) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        code = ctx.http.probe_code_follow(mr, None, 6);
+    }
+    if matches!(code, Some(200) | Some(206)) {
+        return Probe::Playable(mr.to_string());
+    }
+    if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
+        ui::warn(&format!(
+            "Source rejected the link (HTTP {}).",
+            code.unwrap_or(0)
+        ));
+        return Probe::Reject;
+    }
+    if matches!(
+        code,
+        Some(429) | Some(500) | Some(502) | Some(503) | Some(504)
+    ) {
+        return Probe::Fallback(mr.to_string());
+    }
+    let body = ctx.http.body_range(mr, "0-31", 6, 64);
+    let body: String = String::from_utf8_lossy(&body)
+        .chars()
+        .filter(|c| !matches!(c, '\0' | '\n' | '\t' | '\r' | ' '))
+        .collect::<String>()
+        .to_lowercase();
+    if body.is_empty() {
+        ui::warn("Source unreachable — next quality.");
+        return Probe::Reject;
+    }
+    if body.starts_with("<!doc")
+        || body.starts_with("<html")
+        || body.starts_with("<?xml")
+        || body.starts_with('{')
+        || body.starts_with('[')
+        || body.starts_with("accessdenied")
+        || body.starts_with("notfound")
+        || body.starts_with("forbidden")
+    {
+        ui::warn("Source is a page, not media — next quality.");
+        return Probe::Reject;
+    }
+    Probe::Fallback(mr.to_string())
+}
+
 /// Parsed link rows -> resolved stream URL, walking candidates until one
 /// serves actual media. Requested quality first, then best resolution.
 pub fn movie_playable(ctx: &Ctx, links: &[Link], quality: &str) -> Option<String> {
@@ -221,58 +274,14 @@ pub fn movie_playable(ctx: &Ctx, links: &[Link], quality: &str) -> Option<String
         let Some(mr) = hicine::resolve_stream_url(&ctx.http, u) else {
             continue;
         };
-        let mut code = ctx.http.probe_code_follow(&mr, None, 6);
-        if code == Some(429) {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            code = ctx.http.probe_code_follow(&mr, None, 6);
-        }
-        if matches!(code, Some(200) | Some(206)) {
-            return Some(mr);
-        }
-        if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
-            ui::warn(&format!(
-                "Source rejected the link (HTTP {}).",
-                code.unwrap_or(0)
-            ));
-            continue;
-        }
-        if matches!(
-            code,
-            Some(429) | Some(500) | Some(502) | Some(503) | Some(504)
-        ) {
-            if fallback.is_none() {
-                fallback = Some(mr.clone());
+        match probe_media_url(ctx, &mr) {
+            Probe::Playable(url) => return Some(url),
+            Probe::Fallback(url) => {
+                if fallback.is_none() {
+                    fallback = Some(url);
+                }
             }
-            continue;
-        }
-        let body = ctx.http.body_range(&mr, "0-31", 6, 64);
-        let body: String = String::from_utf8_lossy(&body)
-            .chars()
-            .filter(|c| !matches!(c, '\0' | '\n' | '\t' | '\r' | ' '))
-            .collect::<String>()
-            .to_lowercase();
-        if body.is_empty() {
-            ui::warn("Source unreachable — next quality.");
-            continue;
-        }
-        if body.starts_with("<!doc")
-            || body.starts_with("<html")
-            || body.starts_with("<?xml")
-            || body.starts_with('{')
-            || body.starts_with('[')
-        {
-            ui::warn("Source is a page, not media — next quality.");
-            continue;
-        }
-        if body.starts_with("accessdenied")
-            || body.starts_with("notfound")
-            || body.starts_with("forbidden")
-        {
-            ui::warn("Source rejected the link — next quality.");
-            continue;
-        }
-        if fallback.is_none() {
-            fallback = Some(mr);
+            Probe::Reject => {}
         }
     }
     fallback
@@ -344,56 +353,18 @@ pub fn episode_loop(
                 picked = cand.clone();
                 break;
             }
-            let mut code = ctx.http.probe_code_follow(&mr, None, 6);
-            if code == Some(429) {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                code = ctx.http.probe_code_follow(&mr, None, 6);
-            }
-            if matches!(code, Some(200) | Some(206)) {
-                resolved = Some(mr);
-                picked = cand.clone();
-                break;
-            }
-            if matches!(code, Some(401) | Some(403) | Some(404) | Some(410)) {
-                ui::warn(&format!(
-                    "Source rejected the link (HTTP {}).",
-                    code.unwrap_or(0)
-                ));
-                continue;
-            }
-            if matches!(
-                code,
-                Some(429) | Some(500) | Some(502) | Some(503) | Some(504)
-            ) {
-                if fallback.is_none() {
-                    fallback = Some((mr.clone(), cand.clone()));
+            match probe_media_url(ctx, &mr) {
+                Probe::Playable(url) => {
+                    resolved = Some(url);
+                    picked = cand.clone();
+                    break;
                 }
-                continue;
-            }
-            let body = ctx.http.body_range(&mr, "0-31", 6, 64);
-            let body: String = String::from_utf8_lossy(&body)
-                .chars()
-                .filter(|c| !matches!(c, '\0' | '\n' | '\t' | '\r' | ' '))
-                .collect::<String>()
-                .to_lowercase();
-            if body.is_empty() {
-                ui::warn("Source unreachable — next quality.");
-                continue;
-            }
-            if body.starts_with("<!doc")
-                || body.starts_with("<html")
-                || body.starts_with("<?xml")
-                || body.starts_with('{')
-                || body.starts_with('[')
-                || body.starts_with("accessdenied")
-                || body.starts_with("notfound")
-                || body.starts_with("forbidden")
-            {
-                ui::warn("Source is a page, not media — next quality.");
-                continue;
-            }
-            if fallback.is_none() {
-                fallback = Some((mr, cand.clone()));
+                Probe::Fallback(url) => {
+                    if fallback.is_none() {
+                        fallback = Some((url, cand.clone()));
+                    }
+                }
+                Probe::Reject => {}
             }
         }
         let (resolved, picked) = match resolved {
@@ -680,7 +651,11 @@ pub fn play_season_zip(ctx: &mut Ctx, item: &Item, sn: u32) -> i32 {
         return rc;
     }
     if ctx.download_all_mode || ctx.player_function == "download" {
-        return do_download(ctx, &resolved, &path, None, false);
+        let rc = do_download(ctx, &resolved, &path, None, false);
+        if rc == 0 {
+            history::update_history(&ctx.histfile, &slug, &title, "series", &sn.to_string(), "0");
+        }
+        return rc;
     }
     let outcome = player::play_url(ctx, &resolved, &format!("{title} :: {label}"), None);
     let rc = outcome.rc;
