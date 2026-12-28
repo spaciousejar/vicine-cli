@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-28
+
+- Switch the hicine backend base URL to `https://hicine.one` (`hicine.biz` no longer resolves).
+
 ## [2.0.1] - 2026-12-25
 
 - Add release workflow, prebuilt binaries, and one-line install script

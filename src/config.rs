@@ -7,7 +7,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const HICINE_BASE: &str = "https://hicine.biz";
+pub const HICINE_BASE: &str = "https://hicine.one";
 pub const ANIME_BASE: &str = "https://hianime.at";
 pub const ANIME_EMBED_REF: &str = "https://zokoanime.video/";
 pub const VICINE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
