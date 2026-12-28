@@ -275,66 +275,91 @@ pub fn token_url(http: &Http, token: &str) -> Result<String, ()> {
 
 /// Resolve any worker URL: hapi tokens, vcloud tuples, or a plain URL.
 pub fn resolve_stream_url(http: &Http, worker_url: &str) -> Option<String> {
-    if let Some(_rest) = worker_url.strip_prefix("hapi:") {
+    if worker_url.starts_with("hapi:") {
         return token_url(http, worker_url).ok();
     }
     if !is_http_url(worker_url) {
         return None;
     }
-    let vcloud = vcloud_value(worker_url);
-    let Some(vcloud) = vcloud else {
-        // ?vcloud= present but empty is a dead placeholder
-        if worker_url.contains("vcloud=") {
-            return None;
-        }
-        return Some(worker_url.to_string());
+    let Some(vcloud) = vcloud_value(worker_url) else {
+        // ?vcloud= present but empty is a dead placeholder.
+        return if worker_url.contains("vcloud=") {
+            None
+        } else {
+            Some(worker_url.to_string())
+        };
     };
     let base = worker_url
         .split('?')
         .next()
         .unwrap_or("")
-        .trim_end_matches('/')
-        .to_string();
-    let mut tokens_json = String::new();
+        .trim_end_matches('/');
+    if base.is_empty() || !is_http_url(base) {
+        return Some(worker_url.to_string());
+    }
+
+    let mut parsed: Option<Value> = None;
     for i in 0..5 {
-        tokens_json = http
-            .get(&format!("{base}/api/links?vcloud={vcloud}"), None, 10)
+        let body = http
+            .get(
+                &format!("{base}/api/links?vcloud={}", henc(&vcloud)),
+                None,
+                10,
+            )
             .unwrap_or_default();
-        if !tokens_json.is_empty() && !tokens_json.contains("\"tokens\":{}") {
+        if body.is_empty() {
+            if i < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&body) else {
+            // Bad payload: do not spin; fall back to the original URL.
+            break;
+        };
+        let has_tokens = v
+            .get("tokens")
+            .and_then(Value::as_object)
+            .is_some_and(|t| !t.is_empty());
+        parsed = Some(v);
+        if has_tokens {
             break;
         }
         if i < 4 {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     }
-    if tokens_json.is_empty() {
+
+    let Some(parsed) = parsed else {
         return Some(worker_url.to_string());
-    }
-    let parsed: Value = match serde_json::from_str(&tokens_json) {
-        Ok(v) => v,
-        Err(_) => return Some(worker_url.to_string()),
     };
-    let tokens = parsed.get("tokens").and_then(Value::as_object);
-    let ty = tokens
-        .and_then(|t| t.keys().next())
-        .cloned()
-        .unwrap_or_default();
-    if ty.is_empty()
-        || !ty
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-    {
+    let Some(tokens) = parsed.get("tokens").and_then(Value::as_object) else {
         return Some(worker_url.to_string());
+    };
+    // Pick the first usable token entry (valid type name + non-empty ts/sig).
+    let mut picked: Option<(String, String, String)> = None;
+    for (k, e) in tokens {
+        let ok_ty = !k.is_empty()
+            && k.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+        if !ok_ty {
+            continue;
+        }
+        let ts = val_str(e.get("ts").unwrap_or(&Value::Null));
+        let sig = val_str(e.get("sig").unwrap_or(&Value::Null));
+        if !ts.is_empty() && !sig.is_empty() {
+            picked = Some((k.clone(), ts, sig));
+            break;
+        }
     }
-    let entry = tokens.and_then(|t| t.get(&ty));
-    let ts = entry
-        .map(|e| val_str(e.get("ts").unwrap_or(&Value::Null)))
-        .unwrap_or_default();
-    let sig = entry
-        .map(|e| val_str(e.get("sig").unwrap_or(&Value::Null)))
-        .unwrap_or_default();
+    let Some((ty, ts, sig)) = picked else {
+        return Some(worker_url.to_string());
+    };
+
     let go_url = format!(
-        "{base}/go?type={ty}&vcloud={vcloud}&ts={}&sig={}",
+        "{base}/go?type={}&vcloud={}&ts={}&sig={}",
+        henc(&ty),
+        henc(&vcloud),
         henc(&ts),
         henc(&sig)
     );
@@ -385,18 +410,23 @@ pub fn season_text(http: &Http, item: &Item, sn: u32) -> Option<String> {
     if groups.is_empty() {
         return None;
     }
-    let gm: Vec<(String, String, String, Vec<u64>)> = std::thread::scope(|s| {
-        let handles: Vec<_> = groups
-            .into_iter()
-            .map(|(gk, gq, gz)| {
-                s.spawn(move || {
-                    let eps = group_eps(http, &gk);
-                    (gk, gq, gz, eps)
+    let mut gm: Vec<(String, String, String, Vec<u64>)> = Vec::new();
+    for chunk in groups.chunks(4) {
+        let mut part: Vec<(String, String, String, Vec<u64>)> = std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .cloned()
+                .map(|(gk, gq, gz)| {
+                    s.spawn(move || {
+                        let eps = group_eps(http, &gk);
+                        (gk, gq, gz, eps)
+                    })
                 })
-            })
-            .collect();
-        handles.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        gm.append(&mut part);
+    }
     let mut nums: BTreeSet<u64> = BTreeSet::new();
     for (_, _, _, eps) in &gm {
         nums.extend(eps.iter().copied());

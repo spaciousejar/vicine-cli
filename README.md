@@ -50,6 +50,15 @@ latest commit). The package files are in [aur/](aur/).
 
 Windows: download the `x86_64-pc-windows-msvc` zip from [Releases](https://github.com/spaciousejar/vicine-cli/releases) (or `cargo install --git https://github.com/spaciousejar/vicine-cli.git`).
 
+### Termux (Android)
+
+```sh
+pkg update -y && pkg install -y curl fzf
+INSTALL_DIR="$PREFIX/bin" curl -fsSL https://raw.githubusercontent.com/spaciousejar/vicine-cli/master/install.sh | sh
+```
+
+Playback uses `termux-open-url` by default. To use VLC, install VLC Android and run with `-p vlc-player` (a wrapper that opens `org.videolan.vlc`), or set `VICINE_PLAYER`.
+
 ## Usage
 
 ```sh

@@ -160,9 +160,15 @@ fn lock_download(ctx: &Ctx, base: &Path) -> Option<std::fs::File> {
             // A contended lock belongs to a live download, which can take an
             // hour: wait for it instead of giving up after a fixed time.
             crate::ui::info("Waiting for another vicine download of this episode...");
-            file.lock().ok()?;
+            if file.lock().is_err() {
+                ui::warn(&format!("Could not lock download: {}", base.display()));
+                return None;
+            }
         }
-        Err(_) => return None,
+        Err(_) => {
+            ui::warn(&format!("Could not lock download: {}", base.display()));
+            return None;
+        }
     }
     prune_lock_dir(&dir);
     Some(file)
